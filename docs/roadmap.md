@@ -5,8 +5,8 @@ The first usable release arrives at **H2**. An author can keep a thesis open, ed
 | Milestone | Outcome | Acceptance criteria |
 | --- | --- | --- |
 | H0 · Complete | Rust foundation, build profiles, initial log parser, and project skills | The quick checks and both integration fixtures pass with MiKTeX using pdfLaTeX, XeLaTeX, and LuaLaTeX |
-| H1.1 · Next | Open and save a document in Rust | Editing preserves file format, detects external changes, and protects the original if a save fails |
-| H1.2 | First Tauri window with Svelte and CodeMirror | Open a `.tex` file from a dialog, edit, undo, save, and reopen it. Warn before closing with unsaved changes |
+| H1.1 · Complete | Open and save a document in Rust | Editing preserves file format, detects external changes, and protects the original if a save fails |
+| H1.2 · Next | First Tauri window with Svelte and CodeMirror | Open a `.tex` file from a dialog, edit, undo, save, and reopen it. Warn before closing with unsaved changes |
 | H1.3 | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
 | H2.1 | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
 | H2.2 | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
@@ -15,6 +15,8 @@ The first usable release arrives at **H2**. An author can keep a thesis open, ed
 | H5 | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
 
 ## H1.1 in three small changes
+
+The [document tests](../crates/texcraft-core/tests/document.rs) cover the format and edit counter. The [file tests](../crates/texcraft-io/tests/files.rs) cover saves, external changes, and recovery after failures. These passed on Windows. The Unix permissions and symlink test still needs a Unix runner.
 
 1. **File format.** Read and write UTF-8 bytes with or without a BOM. Detect LF or CRLF and preserve the presence or absence of a final newline. Opening and saving without edits must produce identical bytes. For unsupported encodings or mixed line endings, preserve the original and report a clear error before rewriting anything.
 2. **Revisions.** Track the editing revision separately from the version on disk. Start saving revision 7, edit revision 8 before the write completes, and verify that revision 8 remains unsaved. Also test a change made by another process.

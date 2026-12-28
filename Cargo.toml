@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/texcraft-core"]
+members = ["crates/texcraft-core", "crates/texcraft-io"]
 resolver = "3"
 
 [workspace.package]

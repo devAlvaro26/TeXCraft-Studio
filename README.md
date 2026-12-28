@@ -4,7 +4,7 @@ TexCraft Studio is a local LaTeX editor for desktop computers. The first release
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
-**Current status · H0** — The repository contains a Rust library, integration tests with real LaTeX documents, and guides for AI-assisted development. The Tauri window and the build service for user projects are planned. There is no desktop app to launch with `cargo run` yet.
+**Current status · H1.1 complete** — The Rust libraries can open, edit, and save an existing UTF-8 document, detect conflicting changes, and keep newer edits pending during a save. The first Tauri window is next. There is no desktop app to launch with `cargo run` yet.
 
 ![Workspace mockup with a file tree, source editor, and PDF preview](docs/workspace.svg)
 
@@ -12,7 +12,7 @@ TexCraft Studio is a local LaTeX editor for desktop computers. The first release
 
 ## Get started
 
-Use a stable Rust toolchain that supports the 2024 edition, with Rustfmt and Clippy installed. Run these commands from the repository root.
+Use current stable Rust with Rustfmt and Clippy installed. Run these commands from the repository root.
 
 ```sh
 cargo fmt --all -- --check
@@ -20,7 +20,9 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-The core works without Node.js, a network connection, or a TeX distribution. The quick test run lists two integration tests as `ignored`. With LaTeX, latexmk, and Perl available, run them separately.
+The first workspace build fetches the locked file I/O dependencies. Once cached, the checks work offline without Node.js or a TeX distribution. To try the save workflow on temporary documents, run `cargo test --locked -p texcraft-io`. See the [document API and file policy](docs/architecture.md#opening-and-saving-documents) for details.
+
+The quick test run lists two LaTeX integration tests as `ignored`. With LaTeX, latexmk, and Perl available, run them separately.
 
 ```sh
 cargo test --locked --test latexmk -- --ignored --test-threads=1
@@ -38,10 +40,10 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 | Work with engines, references, security, and integration tests | [LaTeX builds](docs/latex.md) |
 | Work with Codex and project skills | [Agent instructions](AGENTS.md) |
 
-## First task for an AI agent
+## Next task for an AI agent
 
 Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
 
-> Use $texcraft-rust to implement H1.1 from docs/roadmap.md. Start with tests for opening and saving files. Preserve line endings and check for conflicts with external changes. Keep the desktop window and compilation out of scope. When finished, list the files changed, tests run, and any limitations.
+> Use $texcraft-ui and $texcraft-rust to implement H1.2 from docs/roadmap.md. Connect a Tauri window, Svelte, and CodeMirror to the existing DocumentFile API. Test opening, editing, undoing, saving, reopening, and closing with unsaved edits. Keep compilation and multi-file projects out of scope. Report what you verified in the desktop webview.
 
-Use `$texcraft-ui` for H1.2. For the H2 build process, combine `$texcraft-latex` and `$texcraft-rust`.
+For the H2 build process, combine `$texcraft-latex` and `$texcraft-rust`.

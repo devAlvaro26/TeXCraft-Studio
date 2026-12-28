@@ -1,0 +1,15 @@
+[package]
+name = "texcraft-io"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+texcraft-core = { path = "../texcraft-core" }
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+
+[lints]
+workspace = true

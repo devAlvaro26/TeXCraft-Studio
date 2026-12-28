@@ -18,24 +18,50 @@ The editor **coordinates existing LaTeX tools**. This lets us focus on protectin
 
 ## Repository layout
 
-Use one [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) in a single repository. H0 contains one library. Create the planned directories when their first consumer needs them.
+Use one [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) in a single repository. H1.1 contains two Rust libraries. The desktop directories are planned for H1.2.
 
 ```text
 TexCraft-Studio/
 ├── AGENTS.md                       shared instructions for agents
 ├── .agents/skills/                 Rust, UI, and LaTeX workflows
 ├── Cargo.toml and Cargo.lock       workspace and reproducible dependency resolution
-├── crates/texcraft-core/           H0 · rules independent of the desktop window
+├── crates/texcraft-core/           platform-independent rules
+│   ├── src/document.rs             text format and edit revisions
 │   ├── src/latexmk.rs              options by distribution and engine
 │   ├── src/diagnostics.rs          file, line, and message records
-│   └── tests/                      .tex fixtures and opt-in tests
+│   └── tests/                      document tests and opt-in TeX fixtures
+├── crates/texcraft-io/             file access and save coordination
+│   ├── src/lib.rs                  DocumentFile, save jobs, and receipts
+│   ├── src/disk.rs                 conflict checks and file replacement
+│   ├── src/error.rs                recoverable file errors
+│   └── tests/files.rs              temporary-file integration tests
 ├── docs/                           decisions, milestones, and design
-└── apps/desktop/                   H1 · Svelte app with Vite
+└── apps/desktop/                   H1.2 · Svelte app with Vite
     ├── src/lib/                    editor, viewer, project, notifications, and bridge
     └── src-tauri/                  Rust host and window permissions
 ```
 
-In H1.1, start with a `document` module in the core for file format and revision handling. Put disk operations in a Rust adapter that can be tested without a window. Add `crates/texcraft-io` as a library if this milestone includes disk I/O. In H1.2, add `apps/desktop/src-tauri` to the workspace and delegate to those libraries. Keep a single lockfile for the frontend once it exists.
+In H1.2, add `apps/desktop/src-tauri` to the workspace and delegate to the two libraries. Keep a single lockfile for the frontend once it exists.
+
+## Opening and saving documents
+
+The [core document](../crates/texcraft-core/src/document.rs) accepts UTF-8 with or without a byte order mark (BOM). The editor receives LF separators, including any final newline. The original BOM and LF or CRLF style are restored on export. Files without separators default to LF for new lines. Deliberately adding or removing a final newline is an edit. Invalid UTF-8, null bytes, standalone carriage returns, and mixed separators cause an error before any write.
+
+The [file adapter](../crates/texcraft-io/src/lib.rs) opens one existing document at a time per session. Use `DocumentFile::open`, read `document().text()`, submit edited text with `set_text`, and call `save` for synchronous use. Local revisions start at zero and advance only for distinct, valid edits. The disk version separately records the last confirmed revision, file identity, and exact bytes.
+
+For a responsive desktop host, use the three steps in the adapter's tested example.
+
+1. Call `prepare_save` on the session to capture the text and revision. Only one save may be pending per session.
+2. Move the job to a blocking I/O worker and call `write`. Editing may continue. A failed write or a dropped, unstarted job frees the save slot.
+3. Return a successful receipt to `finish_save` on the originating session, even if the buffer changed. Acknowledging revision 7 leaves revision 8 dirty. The future UI must also track any CodeMirror edits that have not yet reached Rust.
+
+### File policy and limits
+
+- The adapter resolves the parent directory at open time and accepts regular files only. It rejects final-component symbolic links, Windows reparse points, alternate data streams, and files with multiple hard links. Replacing a hard-linked file would break the link relationship. The Windows-only [winapi-util](https://docs.rs/winapi-util/latest/winapi_util/file/fn.information.html) dependency provides file identity and link count through a safe Rust API.
+- Unchanged saves verify the file without replacing it. Changed saves require write access to the original and permission to create a sibling file. A read-only file can be opened. Keep edits pending if permissions prevent saving.
+- The [tempfile](https://docs.rs/tempfile/latest/tempfile/struct.NamedTempFile.html#method.persist) dependency creates a unique sibling file and cleans it up on normal failure paths. The adapter writes and syncs the staged bytes, rechecks file identity and contents, then replaces the target in one rename operation. Missing files, replacements, and different bytes produce a conflict. The original is never opened with truncation.
+- Windows excludes competing writers during staging and releases the handle just before replacement. Unix uses an advisory lock and copies the original read, write, and execute bits. The final check and rename are separate operations. A competing writer can still race them. Use trusted local directories. The adapter does not provide hostile-path isolation or guarantee directory durability after power loss.
+- Replacement creates a new file identity. Custom access control lists, ownership, alternate streams, extended attributes, and other special metadata may change or be lost. Files requiring those properties need additional platform support before in-place editing.
 
 ## State ownership
 
