@@ -1,0 +1,269 @@
+* { box-sizing: border-box }
+body { margin: 0; font: 14px/1.5 "Segoe UI", system-ui, sans-serif }
+button, input { font: inherit }
+button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  border-radius: 6px;
+  font-weight: 500;
+}
+button:disabled { opacity: .46; cursor: default }
+button:not(:disabled):hover { background: var(--hover) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+svg { flex-shrink: 0; stroke-width: 1.8 }
+.grow { flex: 1 }
+.window {
+  --bg: #fff;
+  --canvas: #f9fbfb;
+  --sidebar: #f6f8f9;
+  --hover: #e9f0f1;
+  --line: #dce3e5;
+  --ink: #192b35;
+  --muted: #526471;
+  --accent: #096859;
+  --selected: #ddf1eb;
+  --tint: #f1f8f6;
+  --command: #2257aa;
+  --math: #8046a3;
+  --danger: #b42332;
+  --error-bg: #fff1f2;
+  --mono: "Cascadia Mono", Consolas, monospace;
+  color: var(--ink);
+  background: var(--bg);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+.dark {
+  color-scheme: dark;
+  --bg: #172127;
+  --canvas: #141d22;
+  --sidebar: #141d22;
+  --hover: #293941;
+  --line: #35454c;
+  --ink: #e2ecef;
+  --muted: #a4bac4;
+  --accent: #73d6c1;
+  --selected: #1d473f;
+  --tint: #1b3234;
+  --command: #92beff;
+  --math: #d9a7f9;
+  --danger: #ff9aab;
+  --error-bg: #3c2128;
+}
+.toolbar, .brand, .editor-tools, .file-tab, .status, .save-state, .notice, .dialog-top, .actions {
+  display: flex;
+  align-items: center;
+}
+.toolbar {
+  padding: 10px 18px;
+  gap: 6px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-size: 17px; letter-spacing: -.5px; font-weight: 650; gap: 11px; white-space: nowrap }
+.icon { color: var(--muted); min-width: 32px; flex-shrink: 0 }
+.icon:not(:disabled):hover { color: var(--ink) }
+button[aria-pressed=true] { background: var(--selected); color: var(--accent) }
+.divider { block-size: 24px; border-left: 1px solid var(--line); margin: 0 8px }
+.button { padding: 7px 15px; min-height: 36px; font-weight: 600 }
+.button.primary { background: #096859; color: white }
+.button.primary:not(:disabled):hover { background: #065649 }
+.dark .button.primary { background: #117864 }
+.dark .button.primary:not(:disabled):hover { background: #0b6757 }
+.button.secondary { border: 1px solid var(--line); background: var(--bg) }
+.button.discard { color: var(--danger) }
+.button.danger { background: #b42332; color: white }
+.button.danger:not(:disabled):hover { background: #971b28 }
+main { display: flex; flex-direction: column; min-block-size: 0; flex: 1 }
+.welcome {
+  display: flex;
+  flex: 1;
+  overflow: auto;
+  background: var(--canvas);
+  padding: 24px 12px clamp(24px, 9vh, 108px);
+}
+.intro { text-align: center; margin: auto; display: flex; flex-direction: column; align-items: center }
+.illustration { width: min(428px, 90vw, 56vh); margin-bottom: clamp(8px, 2.2vh, 24px) }
+.intro h1 {
+  font-size: clamp(23px, 3.2vw, 30px);
+  letter-spacing: -.035em;
+  font-weight: 650;
+  line-height: 1.2;
+  margin: 0;
+}
+.intro p { margin: 10px 0 27px; color: var(--muted); font-size: 15px }
+.button.choose {
+  gap: 10px;
+  font-size: 15px;
+  min-height: 46px;
+  padding-inline: 24px 18px;
+  border-radius: 8px;
+}
+kbd {
+  border-radius: 4px;
+  color: var(--muted);
+  font: 12px/1.5 "Segoe UI", system-ui, sans-serif;
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+.choose kbd { color: white; margin-left: 14px; background: #ffffff12; border-color: #ffffff50 }
+.example { margin-top: 15px; color: var(--accent); padding-inline: 12px }
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.workbench.expanded { grid-template-columns: clamp(175px, 20vw, 255px) minmax(0, 1fr) }
+aside { background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column }
+aside h2 {
+  margin: 0;
+  height: 46px;
+  flex: none;
+  padding-inline: 18px;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 1.35px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+nav { padding: 12px 9px; overflow: auto }
+nav p { color: var(--muted); font-size: 13px; padding: 0 10px }
+.heading { width: 100%; justify-content: space-between; padding: 6px 12px; margin-bottom: 2px; text-align: start }
+.heading small { color: var(--muted); font-variant-numeric: tabular-nums }
+.heading[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600 }
+.heading span, .file-tab span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.source { display: flex; flex-direction: column; min-width: 0 }
+.editor-tools {
+  height: 46px;
+  gap: 5px;
+  padding: 0 13px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.file-tab {
+  min-width: 0;
+  height: 100%;
+  gap: 9px;
+  padding-inline: 14px 5px;
+  border-inline: 1px solid var(--line);
+  margin-left: 7px;
+  font-weight: 600;
+  box-shadow: inset 0 2px var(--accent), 0 1px var(--bg);
+}
+.file-tab > svg { color: var(--accent) }
+.file-tab .icon { min-height: 26px; min-width: 26px; margin-left: 5px }
+.dot { height: 7px; width: 7px; border-radius: 50%; background: var(--accent); flex: none }
+.status {
+  min-height: 34px;
+  gap: 22px;
+  padding-inline: 19px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--line);
+}
+.save-state { color: var(--accent); font-weight: 600; gap: 7px }
+.save-state.changed { color: var(--muted) }
+.editor-host { min-height: 0; flex: 1; user-select: text }
+.editor-host .cm-editor { height: 100%; font-size: 16px; color: var(--ink) }
+.editor-host .cm-scroller { font-family: var(--mono); line-height: 1.65; overflow: auto }
+.editor-host .cm-editor.cm-focused { outline: none }
+.editor-host .cm-content { padding: 17px 0 84px; caret-color: var(--accent) }
+.editor-host .cm-line { padding-inline: 18px }
+.editor-host .cm-gutters { color: var(--muted); background: var(--bg); border-right: 1px solid var(--line) }
+.editor-host .cm-lineNumbers .cm-gutterElement { min-width: 56px; padding-inline: 10px 14px; font-size: 13px; line-height: 26.4px }
+.editor-host .cm-activeLine, .editor-host .cm-activeLineGutter { background: var(--tint) }
+.editor-host .cm-activeLineGutter { color: var(--accent) }
+.editor-host .cm-cursor { border-color: var(--accent); border-width: 2px }
+.editor-host .cm-editor .cm-selectionBackground, .editor-host .cm-editor.cm-focused .cm-selectionBackground { background: var(--selected) }
+.editor-host .cm-matchingBracket { background: var(--selected); color: var(--accent) }
+.editor-host .cm-panels { font: 13px "Segoe UI", sans-serif; background: var(--sidebar); color: var(--ink); border-color: var(--line) }
+.editor-host .cm-panel.cm-search { padding: 7px 30px 7px 12px; max-height: 30vh; overflow-y: auto }
+.editor-host .cm-panel.cm-search input, .editor-host .cm-panel.cm-search button {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font: inherit;
+}
+.editor-host .cm-panel.cm-search button { text-transform: capitalize; min-height: 26px }
+.editor-host .cm-panel.cm-search button:hover { background: var(--hover) }
+.editor-host .cm-panel.cm-search button[name=close] { border: none; background: transparent; padding: 0; width: 24px; font-size: 20px }
+.editor-host .cm-searchMatch { background: #efb84961 }
+.editor-host .cm-searchMatch-selected { background: #efb849b3 }
+.notice {
+  background: var(--error-bg);
+  color: var(--danger);
+  padding: 6px 18px;
+  gap: 10px;
+  flex-wrap: wrap;
+  max-height: 35vh;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+}
+.notice span { flex: 1; overflow-wrap: anywhere; user-select: text }
+.notice .link { text-decoration: underline; padding: 2px 6px }
+dialog {
+  background: var(--bg);
+  color: var(--ink);
+  padding: 25px;
+  width: min(420px, 93vw);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow: 0 15px 65px #0f272c22;
+}
+dialog:modal { overscroll-behavior: contain }
+dialog::backdrop { background: #0b1c2a61; overflow: hidden; overscroll-behavior: contain }
+.dialog-icon { padding: 9px; display: inline-flex; background: var(--selected); color: var(--accent); border-radius: 9px; margin-bottom: 16px }
+dialog h1 { font-size: 19px; line-height: 1.3; letter-spacing: -.025em; margin: 0 }
+dialog p { color: var(--muted); margin: 10px 0 0; overflow-wrap: anywhere }
+.actions { gap: 7px; margin-top: 25px; justify-content: flex-end; flex-wrap: wrap }
+.actions .secondary { margin-right: auto }
+.dialog-top, dl > div { display: flex; align-items: center; justify-content: space-between }
+dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
+@media (max-width: 740px) {
+  .toolbar { padding-inline: 10px }
+  .workbench.expanded { grid-template-columns: 152px minmax(0, 1fr) }
+  .toolbar .button { padding-inline: 9px }
+  .editor-tools { padding-inline: 6px; gap: 2px }
+  .file-tab { margin-left: 0; padding-inline: 8px 3px; gap: 5px }
+  .status { gap: 12px; padding-inline: 10px }
+  .history { display: none }
+  .editor-host .cm-lineNumbers .cm-gutterElement { min-width: 38px; padding-inline: 4px 8px }
+  .editor-host .cm-line { padding-inline: 10px }
+}
+@media (max-width: 560px) {
+  .brand span, .toolbar .button span, .encoding, .language, .divider { display: none }
+  .workbench.expanded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 27%) minmax(0, 1fr) }
+  aside { border-right: none; border-bottom: 1px solid var(--line) }
+  aside h2 { height: 32px }
+  nav { padding-block: 4px }
+  .file-tab > svg { display: none }
+  .actions .button { padding-inline: 8px }
+}
+@media (max-height: 550px) {
+  .illustration { width: min(200px, 70vw) }
+  .welcome { padding-block: 12px }
+  .intro p { margin-block: 6px 15px }
+  .toolbar { padding-block: 5px; min-height: 47px }
+  .example { margin-top: 8px }
+}

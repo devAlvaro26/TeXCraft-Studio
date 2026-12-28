@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Handle close requests for the single editor window.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-destroy"]
+}

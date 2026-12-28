@@ -6,8 +6,8 @@ The first usable release arrives at **H2**. An author can keep a thesis open, ed
 | --- | --- | --- |
 | H0 · Complete | Rust foundation, build profiles, initial log parser, and project skills | The quick checks and both integration fixtures pass with MiKTeX using pdfLaTeX, XeLaTeX, and LuaLaTeX |
 | H1.1 · Complete | Open and save a document in Rust | Editing preserves file format, detects external changes, and protects the original if a save fails |
-| H1.2 · Next | First Tauri window with Svelte and CodeMirror | Open a `.tex` file from a dialog, edit, undo, save, and reopen it. Warn before closing with unsaved changes |
-| H1.3 | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
+| H1.2 · Complete | First Tauri window with Svelte and CodeMirror | Open a `.tex` file from a dialog, edit, undo, save, and reopen it. Warn before closing with unsaved changes |
+| H1.3 · Next | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
 | H2.1 | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
 | H2.2 | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
 | H3 | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
@@ -21,6 +21,14 @@ The [document tests](../crates/texcraft-core/tests/document.rs) cover the format
 1. **File format.** Read and write UTF-8 bytes with or without a BOM. Detect LF or CRLF and preserve the presence or absence of a final newline. Opening and saving without edits must produce identical bytes. For unsupported encodings or mixed line endings, preserve the original and report a clear error before rewriting anything.
 2. **Revisions.** Track the editing revision separately from the version on disk. Start saving revision 7, edit revision 8 before the write completes, and verify that revision 8 remains unsaved. Also test a change made by another process.
 3. **Writing to disk.** Use a temporary folder with spaces and accented characters in its name. Write a temporary file next to the original and replace the original safely on the target platform. Simulate permission and replacement failures. Verify that the original bytes survive and the user sees the error. Document how permissions and links are handled.
+
+## H1.2 desktop verification
+
+The [Windows desktop check](interface.md#desktop-check) passed with the release executable and a disposable copy of the bundled example. The [browser tests](../apps/desktop/tests/desktop.spec.ts) also cover delayed saves, rapid close requests, and failed file selection. The host keeps one active document. Compare, Save As, and crash recovery remain future work.
+
+## H1.3 acceptance scenario
+
+Use a copy of the [reference project](../crates/texcraft-core/tests/fixtures/references). Select its folder and choose `main.tex` as the main document. Open `parts/data.tex`, make an edit, and switch to `main.tex`. Return to the chapter, undo, redo, and save. Check the selection, scroll position, and independent undo history in both tabs. The main document must stay selected for future builds. Cancel a close with unsaved edits in both tabs and verify that neither buffer is lost.
 
 ## H2 acceptance scenario
 
@@ -46,4 +54,4 @@ Track [TeXstudio editing features](https://texstudio-org.github.io/editing.html)
 
 Assign one testable behavior per change. Specify the milestone, an example, what must stay intact, and how to verify the result. Review file changes, dependencies, permissions, persistent data, and tests before committing to Git. Request an independent review of file saves and process execution before distributing the app.
 
-Once the project has a Git hosting provider, automate the three commands in [AGENTS.md](../AGENTS.md) on Windows and Linux. Run TeX integration tests separately for each distribution. When the UI is introduced, add type checking, component tests, and a packaged desktop test. Measure typing latency, viewer memory usage, and cold and warm build times with the same documents before choosing optimizations.
+Once the project has a Git hosting provider, automate the three commands in [AGENTS.md](../AGENTS.md) on Windows and Linux. Include the frontend checks and browser tests. Run TeX integration tests separately for each distribution. Automate the native window check on a Windows desktop runner. Measure typing latency, viewer memory usage, and cold and warm build times with the same documents before choosing optimizations.

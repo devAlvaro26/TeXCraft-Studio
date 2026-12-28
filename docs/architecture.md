@@ -18,7 +18,7 @@ The editor **coordinates existing LaTeX tools**. This lets us focus on protectin
 
 ## Repository layout
 
-Use one [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) in a single repository. H1.1 contains two Rust libraries. The desktop directories are planned for H1.2.
+The [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) contains two Rust libraries and the desktop host. The Svelte app has a separate npm lockfile.
 
 ```text
 TexCraft-Studio/
@@ -36,12 +36,20 @@ TexCraft-Studio/
 │   ├── src/error.rs                recoverable file errors
 │   └── tests/files.rs              temporary-file integration tests
 ├── docs/                           decisions, milestones, and design
-└── apps/desktop/                   H1.2 · Svelte app with Vite
-    ├── src/lib/                    editor, viewer, project, notifications, and bridge
-    └── src-tauri/                  Rust host and window permissions
+└── apps/desktop/
+    ├── package.json and package-lock.json
+    ├── src/App.svelte              window, dialogs, and save coordination
+    ├── src/lib/                    CodeMirror editor, outline, and typed bridge
+    ├── tests/                      Playwright workflows with simulated IPC
+    └── src-tauri/                  Rust host, session, example, and permissions
 ```
 
-In H1.2, add `apps/desktop/src-tauri` to the workspace and delegate to the two libraries. Keep a single lockfile for the frontend once it exists.
+### Desktop dependencies
+
+- Tauri, its CLI, and `tauri-build` create the native window and embed the Vite output. The Tauri JS API sends commands and receives close events. Serde serializes typed replies and errors. Rust uses `tauri-plugin-dialog` for the file picker and `tempfile` for the first copy of the bundled example.
+- Svelte 5 renders the interface with Lucide icons. TypeScript, `svelte-check`, Vite, and its Svelte plugin provide strict checks, development reloads, and production assets.
+- CodeMirror's state, view, commands, language, and search packages manage the text, history, navigation, and find panel. The `stex` mode from `@codemirror/legacy-modes` and Lezer highlight tags color LaTeX syntax. The lightweight outline recognizes simple single-line chapter and section headings. It does not expand macros or interpret TeX environments.
+- Playwright Test runs the [browser workflows](../apps/desktop/tests/desktop.spec.ts) in Chrome. The mock replaces the native IPC boundary only. The [desktop check](interface.md#desktop-check) exercises the actual executable.
 
 ## Opening and saving documents
 
@@ -49,11 +57,13 @@ The [core document](../crates/texcraft-core/src/document.rs) accepts UTF-8 with 
 
 The [file adapter](../crates/texcraft-io/src/lib.rs) opens one existing document at a time per session. Use `DocumentFile::open`, read `document().text()`, submit edited text with `set_text`, and call `save` for synchronous use. Local revisions start at zero and advance only for distinct, valid edits. The disk version separately records the last confirmed revision, file identity, and exact bytes.
 
-For a responsive desktop host, use the three steps in the adapter's tested example.
+The adapter exposes three steps for callers that manage asynchronous writes directly.
 
 1. Call `prepare_save` on the session to capture the text and revision. Only one save may be pending per session.
 2. Move the job to a blocking I/O worker and call `write`. Editing may continue. A failed write or a dropped, unstarted job frees the save slot.
-3. Return a successful receipt to `finish_save` on the originating session, even if the buffer changed. Acknowledging revision 7 leaves revision 8 dirty. The future UI must also track any CodeMirror edits that have not yet reached Rust.
+3. Return a successful receipt to `finish_save` on the originating session, even if the buffer changed. Acknowledging revision 7 leaves revision 8 dirty.
+
+The desktop host runs the adapter's combined `save` on a blocking worker. The UI captures an immutable CodeMirror snapshot and sends its text only on save. When Rust acknowledges the write, the UI compares the current buffer with that snapshot. Edits made during the write stay pending. Undoing back to the saved text clears the unsaved indicator.
 
 ### File policy and limits
 
@@ -73,7 +83,7 @@ For a responsive desktop host, use the three steps in the adapter's tested examp
 | Builds and artifacts | Rust build coordinator | Only the current job can publish its PDF, map, and diagnostics |
 | Panels, zoom, and theme | Svelte | View preferences never modify LaTeX sources |
 
-Keep documents in their original folders. The first milestone should support opening a single file. Store preferences and recovery data in the application data directory. The first release requires no database, server, or account.
+Keep documents in their original folders. The single-document window persists its theme in webview local storage. The release executable works without a database, server, or account.
 
 ## Planned build sequence
 
@@ -100,10 +110,23 @@ sequenceDiagram
 
 Finish saving before starting the process. Stop on conflicts. If the author edits during a build, mark the result as older than the current revision. Combine pending build requests for each project. When canceling a running job, wait for it to release its resources before starting the next one. Discard late events from closed projects and superseded jobs.
 
-## Proposed desktop API
+## Desktop API
 
-- `open_project` and `open_document` return session IDs and metadata. Rust controls access to the paths chosen in native dialogs.
-- `save_document(documentId, revision, expectedDiskVersion, text)` returns the saved revision or reports a conflict. Preserve the byte order mark (BOM) and line endings. If writing the temporary file or replacing the original fails, keep the original file and pending changes.
+The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands](../apps/desktop/src-tauri/src/main.rs) backed by one [session](../apps/desktop/src-tauri/src/session.rs). The main window has event subscription and window destruction permissions. The webview cannot select an arbitrary path through IPC.
+
+| Command | Contract |
+| --- | --- |
+| `open_document(current)` | Pass the current numeric ID or `null`. The native picker returns a selection to Rust. Canceling returns `null`. Failed opens preserve the current document. |
+| `open_example()` | With no active document, create or reopen `Circle Geometry.tex` in the local app data directory. Never overwrite an existing example on open. |
+| `save_document(id, revision, text)` | Require the active ID and last acknowledged revision. Rust checks the disk version and returns the saved revision. |
+| `reload_document(id)` | Reopen the current path with a fresh ID after the user confirms discarding edits. |
+| `close_document(id)` | Release the active file after handling pending edits. |
+
+Open and reload replies contain `id`, `name`, display `path`, normalized `text`, `lineEnding`, `hasBom`, and `revision`. The host reports failures as `{ code, message }`. The UI uses `conflict` to offer a confirmed reload. The file adapter owns the disk version. Every successful open invalidates earlier IDs.
+
+### Planned extensions
+
+- `open_project` will return a project ID and metadata for a folder chosen in a native dialog.
 - `start_build(projectId, revision, profileId)` returns a `buildId`. `cancel_build(buildId)` cancels only that job. A [Tauri channel](https://v2.tauri.app/develop/calling-rust/) carries batched messages and a single final result. Show a summary and limit the amount of log data held in memory.
 - `read_preview(artifactId)` returns the bytes of an authorized artifact. Avoid Base64 for large PDFs. Keep the previous version until the new one passes validation. In H3, use the same ID to select the SyncTeX map.
 - For LSP, document conversions between protocol positions, CodeMirror offsets, and Rust UTF-8 byte offsets. Test CRLF, accented characters, and characters outside the Basic Multilingual Plane. TeX line numbers start at 1.

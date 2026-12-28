@@ -1,0 +1,46 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+
+export interface OpenedDocument {
+  id: number
+  name: string
+  path: string
+  text: string
+  revision: number
+  lineEnding: 'CRLF' | 'LF'
+  hasBom: boolean
+}
+
+export interface Failure {
+  code: string
+  message: string
+}
+
+export function asFailure(error: unknown): Failure {
+  if (typeof error === 'object' && error && 'message' in error) {
+    return {
+      code: 'code' in error ? String(error.code) : 'desktop',
+      message: String(error.message),
+    }
+  }
+  return { code: 'desktop', message: String(error) }
+}
+
+// Paths returned to the frontend are display text only. All commands refer
+// to the document selected by the native host, never to a user-supplied path.
+export const desktop = {
+  open: (current: number | null) => invoke<OpenedDocument | null>('open_document', { current }),
+  example: () => invoke<OpenedDocument>('open_example'),
+  reload: (id: number) => invoke<OpenedDocument>('reload_document', { id }),
+  save: (id: number, revision: number, text: string) =>
+    invoke<number>('save_document', { id, revision, text }),
+  close: (id: number) => invoke<void>('close_document', { id }),
+  quit: () => getCurrentWindow().destroy(),
+  onQuit: async (request: () => void) => {
+    if (!isTauri()) throw new Error('Open TexCraft Studio in the desktop app to work with local files.')
+    return getCurrentWindow().onCloseRequested(event => {
+      event.preventDefault()
+      request()
+    })
+  },
+}

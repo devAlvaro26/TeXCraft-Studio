@@ -1,10 +1,36 @@
 # The workspace
 
+## Single-document editor
+
+The [Windows screenshot](editor.png) shows the current editor. **Open file** uses the native picker. **Open example** creates an editable copy of [Circle Geometry](../apps/desktop/src-tauri/examples/circle.tex) in the app's local data folder on first use. The file tab shows its full path on hover. The footer tracks unsaved changes, cursor position, and file format.
+
+| Action | Windows shortcut |
+| --- | --- |
+| Open, save, close document | `Ctrl+O`, `Ctrl+S`, `Ctrl+W` |
+| Undo, redo | `Ctrl+Z`, `Ctrl+Y` |
+| Find and replace | `Ctrl+F` |
+| Move between source and outline or toolbar | `F6` |
+| Leave the editor in tab order | `Tab` or `Shift+Tab` |
+| Show keyboard shortcuts | `F1` |
+| Dismiss a dialog or search | `Esc` |
+
+### Desktop check
+
+1. Launch the [Windows build](../README.md#get-started). Use a temporary copy of the example with a UTF-8 BOM, CRLF line endings, spaces, and a Unicode path.
+2. Press `Ctrl+O`, select that copy, and verify editor focus and file format. Select **Area** in the outline and verify line 12. Check the source in both themes.
+3. Edit, undo back to **Saved**, redo, save, close the document, and reopen it. Verify the changed bytes and original format.
+4. Edit again and close the window. Press `Esc` to keep editing. Open another file, choose **Discard**, then cancel the native picker. The buffer must still contain the edits.
+5. Change the copy on disk from another editor. Saving in TexCraft Studio must preserve both versions. Verify **Reload from disk** requires confirmation. Edit once more, close the window, choose **Save**, and verify the resulting file.
+
+The H1.2 check passed in Windows WebView2 at 125% system scaling. Playwright also checked keyboard navigation, long names, and wide equations in Chrome at 1440 × 900, 1024 × 720, and a compact 512 × 360 viewport representing the space available at 200% zoom. Actual 200% webview zoom, screen reader behavior, and other operating systems still need verification.
+
+## Planned split view
+
 The main task is writing and checking the result. The layout draws on [Overleaf's viewing modes](https://docs.overleaf.com/navigating-in-the-editor/working-with-the-pdf-viewer/editor-and-pdf-layout-and-sizing). The mockup shows a fictional project in split view.
 
 ![TexCraft Studio in light mode with LaTeX source for a geometry example and its PDF](workspace.svg)
 
-## Layout
+### Layout
 
 - **Header.** Show the project name, save status, and one prominent action, *Compile*. Change it to *Cancel* while a build is running. Keep the engine selector secondary. Place occasional actions in a menu or command palette.
 - **Left panel.** Provide a collapsible file explorer, a clearly marked main file, and a document outline. Let users inspect long paths in full. Hiding this panel gives the editor more space.
