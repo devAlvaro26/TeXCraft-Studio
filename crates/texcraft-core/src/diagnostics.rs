@@ -1,0 +1,122 @@
+use std::borrow::Cow;
+use std::num::NonZeroU32;
+
+/// A location reported by TeX. The path is untrusted log text until resolved
+/// against the open project by the host. Line numbers are one-based.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDiagnostic {
+    pub file: String,
+    pub line: NonZeroU32,
+    pub message: String,
+}
+
+/// Extracts `file:line: message` records. Keep the raw log for unlocated
+/// warnings, nonstandard wrapping and the context following an error.
+pub fn file_diagnostics(log: &str) -> Vec<FileDiagnostic> {
+    let mut diagnostics = Vec::new();
+    let mut lines = log.lines().peekable();
+    while let Some(mut line) = lines.next() {
+        // MiKTeX's pdfTeX and LuaTeX wrap at 79 and 80 bytes respectively.
+        // Bound reconstruction and keep adjacent diagnostics independent.
+        let width = line.len();
+        let starts_path = line.starts_with("./")
+            || line.starts_with('/')
+            || line.get(1..3).is_some_and(|s| matches!(s, ":/" | ":\\"));
+        let mut record = Cow::Borrowed(line);
+        while starts_path && matches!(width, 79 | 80) && line.len() == width && record.len() < 4096
+        {
+            let Some(&next) = lines.peek() else { break };
+            if parse_file_diagnostic(&record).is_some() && parse_file_diagnostic(next).is_some() {
+                break;
+            }
+            record.to_mut().push_str(next);
+            line = next;
+            lines.next();
+        }
+        if let Some(diagnostic) = parse_file_diagnostic(&record) {
+            diagnostics.push(diagnostic);
+        }
+    }
+    diagnostics
+}
+
+fn parse_file_diagnostic(record: &str) -> Option<FileDiagnostic> {
+    let record = record.trim();
+    // A drive letter may precede the path, and the message may contain colons.
+    for (index, _) in record.match_indices(':') {
+        let file = &record[..index];
+        let (number, message) = record[index + 1..].split_once(':')?;
+        if file.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let message = message.trim();
+        if message.is_empty() {
+            return None;
+        }
+        return Some(FileDiagnostic {
+            file: file.to_owned(),
+            line: number.parse().ok()?,
+            message: message.to_owned(),
+        });
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebuilds_paths_wrapped_at_both_observed_widths() {
+        for width in [79, 80] {
+            let first = format!("C:/{}", "a".repeat(width - 3));
+            let second = "b".repeat(width);
+            let log = format!("noise\r\n{first}\r\n{second}\r\n/chapter.tex:2: Missing $.\r\n");
+            let diagnostics = file_diagnostics(&log);
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(diagnostics[0].file, format!("{first}{second}/chapter.tex"));
+            assert_eq!(diagnostics[0].line.get(), 2);
+        }
+    }
+
+    #[test]
+    fn keeps_adjacent_diagnostics_separate_at_a_wrap_boundary() {
+        let first = format!("./main.tex:1: {}", "x".repeat(66));
+        assert_eq!(first.len(), 80);
+        let diagnostics = file_diagnostics(&format!("{first}\n./other.tex:3: Error"));
+        assert_eq!(diagnostics.len(), 2);
+        assert_eq!(diagnostics[1].file, "./other.tex");
+    }
+
+    #[test]
+    fn preserves_drive_letters_unicode_and_message_context() {
+        let record = "C:\\My thesis\\résumé.tex:23: LaTeX Error: Missing $ inserted.\r\n";
+        let diagnostic = parse_file_diagnostic(record).unwrap();
+        assert_eq!(diagnostic.file, r"C:\My thesis\résumé.tex");
+        assert_eq!(diagnostic.line.get(), 23);
+        assert_eq!(diagnostic.message, "LaTeX Error: Missing $ inserted.");
+    }
+
+    #[test]
+    fn recognizes_a_relative_path_in_an_included_source() {
+        let diagnostic =
+            parse_file_diagnostic("./parts/a.tex:1: Undefined control sequence.").unwrap();
+        assert_eq!(diagnostic.file, "./parts/a.tex");
+        assert_eq!(diagnostic.line.get(), 1);
+    }
+
+    #[test]
+    fn ignores_unlocated_or_incomplete_records() {
+        for record in [
+            "! Undefined control sequence.",
+            "LaTeX Warning: Label(s) may have changed.",
+            "main.tex:0: Invalid line",
+            "main.tex:4294967296: Out of range",
+            "main.tex:?: Unknown line",
+            "main.tex:2: ",
+            ":1: No file",
+        ] {
+            assert_eq!(parse_file_diagnostic(record), None, "{record}");
+        }
+    }
+}

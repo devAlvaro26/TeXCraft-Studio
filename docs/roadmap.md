@@ -1,0 +1,47 @@
+# Roadmap
+
+The first usable release arrives at **H2**. An author can keep a thesis open, edit a chapter, and rebuild the main document even after a compilation error. Each milestone has a testable outcome. Break larger milestones into smaller changes using H1.1 as a model.
+
+| Milestone | Outcome | Acceptance criteria |
+| --- | --- | --- |
+| H0 · Complete | Rust foundation, build profiles, initial log parser, and project skills | The quick checks and both integration fixtures pass with MiKTeX using pdfLaTeX, XeLaTeX, and LuaLaTeX |
+| H1.1 · Next | Open and save a document in Rust | Editing preserves file format, detects external changes, and protects the original if a save fails |
+| H1.2 | First Tauri window with Svelte and CodeMirror | Open a `.tex` file from a dialog, edit, undo, save, and reopen it. Warn before closing with unsaved changes |
+| H1.3 | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
+| H2.1 | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
+| H2.2 | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
+| H3 | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
+| H4 | Scientific documents and build profiles | Test TeX Live, BibTeX, Biber, indexes, images, engine-specific fonts, and incremental caching with real documents |
+| H5 | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
+
+## H1.1 in three small changes
+
+1. **File format.** Read and write UTF-8 bytes with or without a BOM. Detect LF or CRLF and preserve the presence or absence of a final newline. Opening and saving without edits must produce identical bytes. For unsupported encodings or mixed line endings, preserve the original and report a clear error before rewriting anything.
+2. **Revisions.** Track the editing revision separately from the version on disk. Start saving revision 7, edit revision 8 before the write completes, and verify that revision 8 remains unsaved. Also test a change made by another process.
+3. **Writing to disk.** Use a temporary folder with spaces and accented characters in its name. Write a temporary file next to the original and replace the original safely on the target platform. Simulate permission and replacement failures. Verify that the original bytes survive and the user sees the error. Document how permissions and links are handled.
+
+## H2 acceptance scenario
+
+Work on a copy of the [reference fixture](../crates/texcraft-core/tests/fixtures/references/main.tex). Set `main.tex` as the root and open `parts/data.tex`. Edit the circle area formula, compile, and verify that the PDF shows the edit and the reference to Section 1. Add `\TexCraftUndefined` on the second line of the included file and recompile.
+
+The previous PDF should remain readable and display a “Previous PDF” label. Selecting the error should open line 2 of the included file. Fix the error, compile twice in quick succession, and check that only the latest revision appears.
+
+Repeat with Perl unavailable, a locked file, and a cancellation during the build. The editor must preserve changes and remain responsive. Closing the project must leave no running processes or results that could appear in the next session.
+
+## Long-term feature coverage
+
+Track [TeXstudio editing features](https://texstudio-org.github.io/editing.html) explicitly and test them through common writing tasks. Full feature parity extends beyond H2.
+
+| Area | Initial features | Later additions |
+| --- | --- | --- |
+| Editing | Highlighting, search, replace, indentation, and undo | Multiple cursors, folding, snippets, customizable shortcuts, and macros |
+| Structure | File tree and main document | Chapter outline, bookmarks, global search, and label refactoring |
+| Scientific writing | Errors, references, and citations | Spell checking, symbols, table and equation wizards, and templates |
+| PDF | Split view, page navigation, and zoom | Search, selection, SyncTeX, and a separate viewer window |
+| Builds | Reproducible profile and build log | Build on save, advanced profiles, indexes, and glossaries |
+
+## Working with AI
+
+Assign one testable behavior per change. Specify the milestone, an example, what must stay intact, and how to verify the result. Review file changes, dependencies, permissions, persistent data, and tests before committing to Git. Request an independent review of file saves and process execution before distributing the app.
+
+Once the project has a Git hosting provider, automate the three commands in [AGENTS.md](../AGENTS.md) on Windows and Linux. Run TeX integration tests separately for each distribution. When the UI is introduced, add type checking, component tests, and a packaged desktop test. Measure typing latency, viewer memory usage, and cold and warm build times with the same documents before choosing optimizations.

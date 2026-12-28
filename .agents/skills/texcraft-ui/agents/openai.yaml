@@ -1,0 +1,4 @@
+interface:
+  display_name: "TexCraft · Interface"
+  short_description: "Design and test the TexCraft editor and PDF viewer"
+  default_prompt: "Use $texcraft-ui to improve the split view, check keyboard access, and write all UI text in US English."
