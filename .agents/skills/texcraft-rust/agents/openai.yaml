@@ -1,4 +1,4 @@
 interface:
-  display_name: "TexCraft · Rust"
+  display_name: "TeXCraft · Rust"
   short_description: "Build and test the Rust core and Tauri bridge"
   default_prompt: "Use $texcraft-rust to review the types, error handling, and tests for this Rust change in US English."

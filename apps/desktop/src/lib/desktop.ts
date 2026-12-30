@@ -69,7 +69,7 @@ export const desktop = {
   close: (id: number) => invoke<void>('close_document', { id }),
   quit: () => getCurrentWindow().destroy(),
   onQuit: async (request: () => void) => {
-    if (!isTauri()) throw new Error('Open TexCraft Studio in the desktop app to work with local files.')
+    if (!isTauri()) throw new Error('Open TeXCraft Studio in the desktop app to work with local files.')
     return getCurrentWindow().onCloseRequested(event => {
       event.preventDefault()
       request()

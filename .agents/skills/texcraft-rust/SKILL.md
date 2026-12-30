@@ -1,9 +1,9 @@
 ---
 name: texcraft-rust
-description: Implement or review the TexCraft Rust core and desktop adapters, including domain types, errors, I/O, concurrency, and Tauri IPC. Use for Rust code changes or contracts shared with TypeScript.
+description: Implement or review the TeXCraft Rust core and desktop adapters, including domain types, errors, I/O, concurrency, and Tauri IPC. Use for Rust code changes or contracts shared with TypeScript.
 ---
 
-# Rust in TexCraft
+# Rust in TeXCraft
 
 Always use US English (`en-US`) for all work and communication. Follow the [project language policy](../../../AGENTS.md#required-language).
 

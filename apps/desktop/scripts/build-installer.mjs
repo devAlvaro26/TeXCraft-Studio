@@ -21,10 +21,10 @@ const version = installerVersion(process.env.RELEASE_TAG ?? '')
 const target = resolve(process.env.CARGO_TARGET_DIR ?? '../../target')
 const bundle = join(target, 'release/bundle/nsis', `${config.productName}_${version}_x64-setup.exe`)
 const assets = join(target, 'release-assets')
-const name = `TexCraft-Studio_${version}_x64-setup.exe`
+const name = `TeXCraft-Studio_${version}_x64-setup.exe`
 const installer = join(assets, name)
 
-console.log(`Building TexCraft Studio ${version} for Windows x64`)
+console.log(`Building TeXCraft Studio ${version} for Windows x64`)
 await run(['build', '--ci', '--config', JSON.stringify({ version }), '--', '--locked'])
 
 await mkdir(assets, { recursive: true })

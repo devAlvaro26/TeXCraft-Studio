@@ -38,7 +38,7 @@ The [Windows build check](interface.md#build-check) passed with MiKTeX 26.5, pdf
 
 ## H2 acceptance scenario
 
-Work on a copy of the [reference fixture](../crates/texcraft-core/tests/fixtures/references/main.tex). Set `main.tex` as the root and open `parts/data.tex`. Edit the circle area formula, compile, and verify that the PDF shows the edit and the reference to Section 1. Add `\TexCraftUndefined` on the second line of the included file and recompile.
+Work on a copy of the [reference fixture](../crates/texcraft-core/tests/fixtures/references/main.tex). Set `main.tex` as the root and open `parts/data.tex`. Edit the circle area formula, compile, and verify that the PDF shows the edit and the reference to Section 1. Add `\TeXCraftUndefined` on the second line of the included file and recompile.
 
 The previous PDF should remain readable and display a “Previous PDF” label. Selecting the error should open line 2 of the included file. Fix the error, compile twice in quick succession, and check that only the latest revision appears.
 

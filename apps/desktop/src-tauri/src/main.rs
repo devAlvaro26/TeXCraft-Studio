@@ -240,7 +240,7 @@ fn main() {
             close_document
         ])
         .run(tauri::generate_context!())
-        .expect("TexCraft Studio could not start.");
+        .expect("TeXCraft Studio could not start.");
 }
 
 #[test]

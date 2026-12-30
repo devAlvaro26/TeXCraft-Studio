@@ -6,7 +6,7 @@
 
 ## Desktop setup
 
-Choose **Compile** or press `Ctrl+Enter` in an open document or project. Check the target in the trust prompt. Only approve sources and included files that you trust. TexCraft Studio remembers the decision for the current workspace in memory.
+Choose **Compile** or press `Ctrl+Enter` in an open document or project. Check the target in the trust prompt. Only approve sources and included files that you trust. TeXCraft Studio remembers the decision for the current workspace in memory.
 
 | Report | What to check |
 | --- | --- |

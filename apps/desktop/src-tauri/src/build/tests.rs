@@ -117,7 +117,7 @@ fn expired_deadline_stops_before_spawning() {
 #[ignore = "requires MiKTeX, latexmk and Perl"]
 fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     let dir = tempfile::Builder::new()
-        .prefix("TexCraft project ")
+        .prefix("TeXCraft project ")
         .tempdir()
         .unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -143,7 +143,7 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     assert_eq!(fs::read(root.join("main.pdf")).unwrap(), b"Existing PDF");
     fs::write(
         root.join("parts/data.tex"),
-        "\\section{Data}\n\\TexCraftUndefined\n",
+        "\\section{Data}\n\\TeXCraftUndefined\n",
     )
     .unwrap();
     let job = builds.begin(2, root.clone(), main.clone(), false).unwrap();

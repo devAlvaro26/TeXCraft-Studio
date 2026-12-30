@@ -1,9 +1,9 @@
 ---
 name: texcraft-ui
-description: Design, implement, or review the TexCraft Studio desktop UI in Svelte and TypeScript, the CodeMirror editor, the PDF.js viewer, and keyboard workflows. Use for visual design, accessibility, and interactions between panels.
+description: Design, implement, or review the TeXCraft Studio desktop UI in Svelte and TypeScript, the CodeMirror editor, the PDF.js viewer, and keyboard workflows. Use for visual design, accessibility, and interactions between panels.
 ---
 
-# TexCraft interface
+# TeXCraft interface
 
 Always use US English (`en-US`) for all work and communication, including UI text, accessibility labels, and mockups. Follow the [project language policy](../../../AGENTS.md#required-language).
 

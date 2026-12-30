@@ -1,4 +1,4 @@
-# Working on TexCraft Studio
+# Working on TeXCraft Studio
 
 ## Required language
 

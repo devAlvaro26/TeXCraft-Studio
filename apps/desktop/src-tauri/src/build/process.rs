@@ -89,9 +89,9 @@ impl Supervisor<'_> {
     pub fn check_tools(&mut self, root: &Path) -> Result<PathBuf, BuildError> {
         let dirs = search_dirs(&self.search, root);
         let find = |name| find_tool(&dirs, root, name);
-        const ENGINE: &str = "Install MiKTeX with pdfLaTeX, add its bin directory to PATH, and restart TexCraft Studio.";
-        const PERL: &str = "Perl is unavailable. Install Perl, add its bin directory to PATH, and restart TexCraft Studio.";
-        const LATEXMK: &str = "Install latexmk in MiKTeX Console and check that latexmk -norc -v works. Restart TexCraft Studio after changing PATH.";
+        const ENGINE: &str = "Install MiKTeX with pdfLaTeX, add its bin directory to PATH, and restart TeXCraft Studio.";
+        const PERL: &str = "Perl is unavailable. Install Perl, add its bin directory to PATH, and restart TeXCraft Studio.";
+        const LATEXMK: &str = "Install latexmk in MiKTeX Console and check that latexmk -norc -v works. Restart TeXCraft Studio after changing PATH.";
         const FORMAT: &str = "Prepare pdflatex.fmt in MiKTeX Console and check kpsewhich --engine=pdftex pdflatex.fmt before retrying.";
         let engine = find("pdflatex").ok_or(BuildError::Setup(ENGINE))?;
         let locator = find("kpsewhich").ok_or(BuildError::Setup(FORMAT))?;
@@ -102,12 +102,12 @@ impl Supervisor<'_> {
         // Append an optional Git for Windows Perl directory only for these child processes.
         self.search = std::env::join_paths(dirs.iter().map(PathBuf::as_path).chain(perl.parent()))
             .map_err(|_| {
-                BuildError::Setup("Check the directories in PATH and restart TexCraft Studio.")
+                BuildError::Setup("Check the directories in PATH and restart TeXCraft Studio.")
             })?;
         let version = self.probe(&engine, &["--version"], "engine.txt", ENGINE)?;
         if !version.contains("MiKTeX") {
             return Err(BuildError::Setup(
-                "This build profile requires MiKTeX. Put MiKTeX first on PATH and restart TexCraft Studio.",
+                "This build profile requires MiKTeX. Put MiKTeX first on PATH and restart TeXCraft Studio.",
             ));
         }
         self.probe(&perl, &["-v"], "perl.txt", PERL)?;

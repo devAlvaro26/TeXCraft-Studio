@@ -61,7 +61,7 @@ jobs:
           $setup = Get-Item -Path 'target/release-assets/*_x64-setup.exe'
           $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Setup exited with code $($process.ExitCode)." }
-          $installed = Join-Path $env:LOCALAPPDATA 'TexCraft Studio/texcraft-desktop.exe'
+          $installed = Join-Path $env:LOCALAPPDATA 'TeXCraft Studio/texcraft-desktop.exe'
           $expected = Get-FileHash -LiteralPath 'target/release/texcraft-desktop.exe'
           if ((Get-FileHash -LiteralPath $installed).Hash -ne $expected.Hash) {
             throw 'The installed executable differs from the release build.'
@@ -94,11 +94,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          installers=(TexCraft-Studio_*_x64-setup.exe)
+          installers=(TeXCraft-Studio_*_x64-setup.exe)
           [[ ${#installers[@]} == 1 && -f "${installers[0]}" ]]
           installer="${installers[0]}"
           sha256sum --binary "$installer" | cmp - "$installer.sha256"
 
           gh release create --verify-tag --generate-notes \
-            --title "TexCraft Studio $GITHUB_REF_NAME" \
+            --title "TeXCraft Studio $GITHUB_REF_NAME" \
             -- "$GITHUB_REF_NAME" "$installer" "$installer.sha256"

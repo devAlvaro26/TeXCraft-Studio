@@ -1,18 +1,18 @@
-# TexCraft Studio
+# TeXCraft Studio
 
-TexCraft Studio is a local LaTeX editor for desktop computers. The first release will let you open a folder, edit a document, compile its main file, and fix errors from the PDF preview or build log without losing your place.
+TeXCraft Studio is a local LaTeX editor for desktop computers. The first release will let you open a folder, edit a document, compile its main file, and fix errors from the PDF preview or build log without losing your place.
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
 **Current status · H2.1** — Edit a local project in tabs, compile its main document with MiKTeX, and export a PDF. Builds run in the background and can be canceled. PDF preview and clickable diagnostics come next in H2.2.
 
-![TexCraft Studio on Windows after compiling main.tex with a geometry chapter open, showing PDF export and the build log](docs/build.png)
+![TeXCraft Studio on Windows after compiling main.tex with a geometry chapter open, showing PDF export and the build log](docs/build.png)
 
 See the [interface guide](docs/interface.md) for keyboard controls, desktop checks, and the planned split view.
 
 ## Install on Windows x64
 
-Open the repository's **Releases** page, download the file ending in `_x64-setup.exe`, and run it to install TexCraft Studio for your Windows account. The installer is unsigned and Windows may show a security warning. If WebView2 is missing, setup needs internet access to install it. See [Compile a document](#compile-a-document) for the separate LaTeX tools.
+Open the repository's **Releases** page, download the file ending in `_x64-setup.exe`, and run it to install TeXCraft Studio for your Windows account. The installer is unsigned and Windows may show a security warning. If WebView2 is missing, setup needs internet access to install it. See [Compile a document](#compile-a-document) for the separate LaTeX tools.
 
 ## Get started
 
@@ -34,7 +34,7 @@ Run `npm run build:installer` in `apps/desktop` to create the Windows x64 instal
 
 Install MiKTeX with the pdfLaTeX format, latexmk, and Perl. See the [tool checks and setup guide](docs/latex.md). Choose **Compile** (`Ctrl+Enter`) from any tab to build the main document. Standalone `.tex` and `.ltx` documents also work. Only approve projects you trust. Local TeX tools can read and write files on your computer.
 
-After confirmation, TexCraft Studio saves modified files, checks for conflicts, and starts the build. Keep editing or choose **Cancel**. Use **Build log** to inspect errors. **Export PDF** saves the last successful result to a new filename. Export before closing the project, replacing it, or changing the main document. The app keeps build output temporarily.
+After confirmation, TeXCraft Studio saves modified files, checks for conflicts, and starts the build. Keep editing or choose **Cancel**. Use **Build log** to inspect errors. **Export PDF** saves the last successful result to a new filename. Export before closing the project, replacing it, or changing the main document. The app keeps build output temporarily.
 
 ## Run the checks
 

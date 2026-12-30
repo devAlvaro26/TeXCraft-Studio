@@ -1,9 +1,9 @@
 ---
 name: texcraft-latex
-description: Develop and validate local LaTeX builds in TexCraft with latexmk, MiKTeX or TeX Live, LaTeX engines, BibTeX or Biber, diagnostics, and SyncTeX. Use for changes to the build process, log parsing, or navigation between source and PDF.
+description: Develop and validate local LaTeX builds in TeXCraft with latexmk, MiKTeX or TeX Live, LaTeX engines, BibTeX or Biber, diagnostics, and SyncTeX. Use for changes to the build process, log parsing, or navigation between source and PDF.
 ---
 
-# LaTeX builds in TexCraft
+# LaTeX builds in TeXCraft
 
 Always use US English (`en-US`) for all work and communication, including fixtures and explanations of diagnostics. Preserve raw tool output. Follow the [project language policy](../../../AGENTS.md#required-language).
 

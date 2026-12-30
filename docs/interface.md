@@ -31,7 +31,7 @@ Each modified tab has a dot. The footer describes the active document. Tab label
 
 1. Copy the [reference project](../crates/texcraft-core/tests/fixtures/references). Select `main.tex` as the main document and edit `parts/data.tex`. Press `Ctrl+Enter`. Cancel the trust dialog and verify the edit remains unsaved.
 2. Press `Ctrl+Enter` again and choose **Trust and compile**. Verify that the chapter saves, the editor keeps focus, and the status changes to **PDF ready**. Open **Build log** to check the engine options. Export to a new PDF and check the edited content and the reference to Section 1.
-3. Add `\TexCraftUndefined` on line 2 of the chapter. Compile again. Check the chapter name and line number in the error message and verify **Export previous PDF** remains available.
+3. Add `\TeXCraftUndefined` on line 2 of the chapter. Compile again. Check the chapter name and line number in the error message and verify **Export previous PDF** remains available.
 4. Undo the error and compile. Type while the job runs, then choose **Cancel**. Verify the new edit remains unsaved. Start another build and close the project while it runs. The next workspace must start without build results.
 5. Launch a separate test process with Perl and Git absent from its PATH. Verify the missing-Perl explanation and **Retry**. Leave the user's environment unchanged.
 
@@ -53,7 +53,7 @@ The Windows release passed this check in WebView2 at 125% system scaling. Chrome
 2. Press `Ctrl+O`, select that copy, and verify editor focus and file format. Select **Area** in the outline and verify line 12. Check the source in both themes.
 3. Edit, undo back to **Saved**, redo, save, close the document, and reopen it. Verify the changed bytes and original format.
 4. Edit again and close the window. Press `Esc` to keep editing. Open another file, choose **Discard**, then cancel the native picker. The buffer must still contain the edits.
-5. Change the copy on disk from another editor. Saving in TexCraft Studio must preserve both versions. Verify **Reload from disk** requires confirmation. Edit once more, close the window, choose **Save**, and verify the resulting file.
+5. Change the copy on disk from another editor. Saving in TeXCraft Studio must preserve both versions. Verify **Reload from disk** requires confirmation. Edit once more, close the window, choose **Save**, and verify the resulting file.
 
 The H1.2 check passed in Windows WebView2 at 125% system scaling. Playwright also checked keyboard navigation, long names, and wide equations in Chrome at 1440 × 900, 1024 × 720, and a compact 512 × 360 viewport representing the space available at 200% zoom. Actual 200% webview zoom, screen reader behavior, and other operating systems still need verification.
 
@@ -61,7 +61,7 @@ The H1.2 check passed in Windows WebView2 at 125% system scaling. Playwright als
 
 The main task is writing and checking the result. The layout draws on [Overleaf's viewing modes](https://docs.overleaf.com/navigating-in-the-editor/working-with-the-pdf-viewer/editor-and-pdf-layout-and-sizing). The mockup shows a fictional project in split view.
 
-![TexCraft Studio in light mode with LaTeX source for a geometry example and its PDF](workspace.svg)
+![TeXCraft Studio in light mode with LaTeX source for a geometry example and its PDF](workspace.svg)
 
 ### Layout
 

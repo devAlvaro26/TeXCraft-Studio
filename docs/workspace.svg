@@ -1,5 +1,5 @@
 <svg xml:lang="en-US" xmlns="http://www.w3.org/2000/svg" width="1440" height="854" viewBox="0 0 1440 854" role="img" aria-labelledby="title description">
-  <title id="title">TexCraft Studio · Split View</title>
+  <title id="title">TeXCraft Studio · Split View</title>
   <desc id="description">A geometry project with its files, LaTeX source, and a one-page PDF preview showing two equations. The document compiled without errors.</desc>
   <style>
     text { font: 14px "Segoe UI", sans-serif; fill: #192b35 }
@@ -39,7 +39,7 @@
   <!-- Global commands -->
   <rect x="18" y="13" width="32" height="32" rx="8" fill="#096859"/>
   <path d="M24 24v-4h20v4m-10-4v18m-4 0h8" stroke="#fff" fill="none" stroke-width="2.4"/>
-  <text x="62" y="35" class="bold" style="font-size:17px">TexCraft Studio</text>
+  <text x="62" y="35" class="bold" style="font-size:17px">TeXCraft Studio</text>
   <path class="edge" d="M230.5 14v30"/>
   <use href="#panel" x="251" y="20" color="#526471"/>
   <text x="292" y="35" class="bold">Geometry</text>

@@ -1,4 +1,4 @@
 interface:
-  display_name: "TexCraft · LaTeX"
+  display_name: "TeXCraft · LaTeX"
   short_description: "Verify LaTeX builds, logs, and SyncTeX navigation"
   default_prompt: "Use $texcraft-latex to check references and diagnostics during a build and report the results in US English."

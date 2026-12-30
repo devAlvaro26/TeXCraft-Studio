@@ -300,12 +300,12 @@
 
 <svelte:window onkeydown={handleKeys} ondrop={event => event.preventDefault()} />
 <svelte:head>
-  <title>{active ? (unsaved.length ? '• ' : '') + active.file.name + ' — ' : ''}TexCraft Studio</title>
+  <title>{active ? (unsaved.length ? '• ' : '') + active.file.name + ' — ' : ''}TeXCraft Studio</title>
 </svelte:head>
 
 <div class={['window', { dark }]}>
   <header class="toolbar">
-    <div class="brand"><img src={mark} width="32" height="32" alt="" /><span>TexCraft Studio</span></div>
+    <div class="brand"><img src={mark} width="32" height="32" alt="" /><span>TeXCraft Studio</span></div>
     {#if project}
       <div class="project-name"><Folder size={17} /><span title={project.name}>{project.name}</span>
         <button class="icon" title="Close project" aria-label="Close project" disabled={saving || switching}
@@ -383,7 +383,7 @@
   <dialog bind:this={trustDialog} aria-labelledby="trust-title" aria-describedby="trust-message">
     <div class="dialog-icon"><ShieldCheck size={21}/></div>
     <h1 id="trust-title">Trust and compile this {project ? 'project' : 'document'}?</h1>
-    <p id="trust-message">TexCraft Studio will save modified files and run local LaTeX tools on <strong>{target}</strong>.
+    <p id="trust-message">TeXCraft Studio will save modified files and run local LaTeX tools on <strong>{target}</strong>.
       These tools can read and write files on your computer. Only continue if you trust the source and its included files.</p>
     <p>This choice lasts until you close or replace the {project ? 'project' : 'document'}.</p>
     <div class="actions">

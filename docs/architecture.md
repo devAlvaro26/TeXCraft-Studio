@@ -1,4 +1,4 @@
-# TexCraft Studio architecture
+# TeXCraft Studio architecture
 
 ## Initial decisions
 
@@ -21,7 +21,7 @@ The editor **coordinates existing LaTeX tools**. This lets us focus on protectin
 The [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) contains two Rust libraries and the desktop host. The Svelte app has a separate npm lockfile.
 
 ```text
-TexCraft-Studio/
+TeXCraft-Studio/
 ├── AGENTS.md                       shared instructions for agents
 ├── .agents/skills/                 Rust, UI, and LaTeX workflows
 ├── .github/workflows/release.yml   checks and publishes tagged Windows builds

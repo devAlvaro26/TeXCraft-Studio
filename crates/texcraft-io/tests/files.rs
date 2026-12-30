@@ -6,7 +6,7 @@ use texcraft_core::DocumentError;
 use texcraft_io::{DocumentFile, FileError};
 
 fn fixture(bytes: &[u8]) -> (TempDir, PathBuf) {
-    let dir = Builder::new().prefix("TexCraft résumé ").tempdir().unwrap();
+    let dir = Builder::new().prefix("TeXCraft résumé ").tempdir().unwrap();
     let path = dir.path().join("Chapter α.tex");
     fs::write(&path, bytes).unwrap();
     (dir, path)

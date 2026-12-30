@@ -1,6 +1,6 @@
-# Distribute TexCraft Studio on Windows
+# Distribute TeXCraft Studio on Windows
 
-TexCraft Studio ships as a [Tauri NSIS installer](https://v2.tauri.app/distribute/windows-installer/) for Windows x64. Setup installs the app for the current Windows account. It downloads WebView2 if the runtime is missing. Users can edit offline after installation. To compile documents, they also need [MiKTeX, pdfLaTeX, latexmk, and Perl](latex.md).
+TeXCraft Studio ships as a [Tauri NSIS installer](https://v2.tauri.app/distribute/windows-installer/) for Windows x64. Setup installs the app for the current Windows account. It downloads WebView2 if the runtime is missing. Users can edit offline after installation. To compile documents, they also need [MiKTeX, pdfLaTeX, latexmk, and Perl](latex.md).
 
 ## Build locally
 
@@ -14,13 +14,13 @@ npm run build:installer
 
 The first build needs internet access to download dependencies and Tauri's packaging tools. The [build script](../apps/desktop/scripts/build-installer.mjs) checks the frontend, bundles it with the Rust application, and creates two files under `target/release-assets/` at the repository root. For version `0.1.0`, share both files.
 
-- `TexCraft-Studio_0.1.0_x64-setup.exe` installs the application.
-- `TexCraft-Studio_0.1.0_x64-setup.exe.sha256` contains the SHA-256 checksum of that installer.
+- `TeXCraft-Studio_0.1.0_x64-setup.exe` installs the application.
+- `TeXCraft-Studio_0.1.0_x64-setup.exe.sha256` contains the SHA-256 checksum of that installer.
 
 To check a download, open PowerShell in the folder containing both files. Adjust the version as needed.
 
 ```powershell
-$file = 'TexCraft-Studio_0.1.0_x64-setup.exe'
+$file = 'TeXCraft-Studio_0.1.0_x64-setup.exe'
 $expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Split(' ')[0]
 (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $expected
 ```
@@ -33,11 +33,11 @@ Commit the workflow, build script, and desktop configuration together. Push that
 
 ```sh
 git push origin main
-git tag -a v0.2.0 -m "TexCraft Studio 0.2.0"
+git tag -a v0.2.0 -m "TeXCraft Studio 0.2.0"
 git push origin refs/tags/v0.2.0
 ```
 
-Follow **Actions → Release Windows installer**. After both jobs succeed, open **Releases → TexCraft Studio v0.2.0** and download the installer and checksum from **Assets**.
+Follow **Actions → Release Windows installer**. After both jobs succeed, open **Releases → TeXCraft Studio v0.2.0** and download the installer and checksum from **Assets**.
 
 - Every new tag triggers the [release workflow](../.github/workflows/release.yml), including names such as `preview/winter`. Branch pushes and tag deletions do not publish anything. Push one tag at a time. [GitHub skips tag push events for more than three tags in one push](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push).
 - Tags such as `v0.2.0` and `0.2.0` set the Windows application and installer version for that build. Use three decimal components from 0 through 65535 without leading zeros. Other tags, including `v0.2.0-beta.1`, keep the version in [tauri.conf.json](../apps/desktop/src-tauri/tauri.conf.json). The release always uses the original tag. Choose a new numeric version for each upgrade.

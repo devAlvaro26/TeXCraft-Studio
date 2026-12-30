@@ -1,4 +1,4 @@
-//! Local file access for TexCraft Studio documents.
+//! Local file access for TeXCraft Studio documents.
 //!
 //! Use [`DocumentFile::save`] for a synchronous save. A desktop host can
 //! instead move a [`SaveJob`] to a worker while the editor remains usable.
