@@ -10,6 +10,10 @@ TexCraft Studio is a local LaTeX editor for desktop computers. The first release
 
 See the [interface guide](docs/interface.md) for keyboard controls, desktop checks, and the planned split view.
 
+## Install on Windows x64
+
+Open the repository's **Releases** page, download the file ending in `_x64-setup.exe`, and run it to install TexCraft Studio for your Windows account. The installer is unsigned and Windows may show a security warning. If WebView2 is missing, setup needs internet access to install it. See [Compile a document](#compile-a-document) for the separate LaTeX tools.
+
 ## Get started
 
 On Windows, install stable Rust with the MSVC toolchain, Microsoft C++ Build Tools, WebView2, and Node.js with npm. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Development was tested with Node.js 26. Start at the repository root.
@@ -24,7 +28,7 @@ Choose **Open folder** (`Ctrl+Shift+O`), select a **Main document**, and open ot
 
 To edit one existing UTF-8 document, choose **Open file** (`Ctrl+O`). This replaces the current workspace. **Open example** creates an editable document once in the app's local data folder. Editing works offline without a TeX installation or an account.
 
-To build the standalone Windows executable, run `npm run tauri -- build --no-bundle` in `apps/desktop`. Launch `target/release/texcraft-desktop.exe` from the repository root. This development milestone does not include an installer.
+Run `npm run build:installer` in `apps/desktop` to create the Windows x64 installer and its SHA-256 checksum in `target/release-assets/` at the repository root. To build just the executable, run `npm run tauri -- build --no-bundle` and launch `target/release/texcraft-desktop.exe`. See [Windows distribution](docs/distribution.md) for tag-based GitHub Releases.
 
 ## Compile a document
 
@@ -63,6 +67,7 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 | Understand how Rust, Tauri, Svelte, and local processes work together | [Architecture](docs/architecture.md) |
 | Design the editor, PDF viewer, and error states | [Interface](docs/interface.md) |
 | Work with engines, references, security, and integration tests | [LaTeX builds](docs/latex.md) |
+| Create a Windows installer or publish a tagged release | [Windows distribution](docs/distribution.md) |
 | Work with Codex and project skills | [Agent instructions](AGENTS.md) |
 
 ## Next task for an AI agent

@@ -1,0 +1,104 @@
+name: Release Windows installer
+
+on:
+  push:
+    tags:
+      - "**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.deleted == false
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Install stable Rust with Rustfmt and Clippy
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy --no-self-update
+
+      - name: Install locked frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test the Rust workspace
+        run: cargo test --workspace --locked
+
+      - name: Run browser tests in Chrome
+        working-directory: apps/desktop
+        run: npm test
+
+      - name: Build and package the Windows x64 app
+        working-directory: apps/desktop
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: npm run build:installer
+
+      - name: Install on the disposable runner and check the installed executable
+        timeout-minutes: 5
+        run: |
+          $setup = Get-Item -Path 'target/release-assets/*_x64-setup.exe'
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Setup exited with code $($process.ExitCode)." }
+          $installed = Join-Path $env:LOCALAPPDATA 'TexCraft Studio/texcraft-desktop.exe'
+          $expected = Get-FileHash -LiteralPath 'target/release/texcraft-desktop.exe'
+          if ((Get-FileHash -LiteralPath $installed).Hash -ne $expected.Hash) {
+            throw 'The installed executable differs from the release build.'
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: |
+            target/release-assets/*_x64-setup.exe
+            target/release-assets/*_x64-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+
+      - name: Verify the installer and publish the tagged release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          installers=(TexCraft-Studio_*_x64-setup.exe)
+          [[ ${#installers[@]} == 1 && -f "${installers[0]}" ]]
+          installer="${installers[0]}"
+          sha256sum --binary "$installer" | cmp - "$installer.sha256"
+
+          gh release create --verify-tag --generate-notes \
+            --title "TexCraft Studio $GITHUB_REF_NAME" \
+            -- "$GITHUB_REF_NAME" "$installer" "$installer.sha256"

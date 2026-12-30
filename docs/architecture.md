@@ -24,6 +24,7 @@ The [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html)
 TexCraft-Studio/
 ├── AGENTS.md                       shared instructions for agents
 ├── .agents/skills/                 Rust, UI, and LaTeX workflows
+├── .github/workflows/release.yml   checks and publishes tagged Windows builds
 ├── Cargo.toml and Cargo.lock       workspace and reproducible dependency resolution
 ├── crates/texcraft-core/           platform-independent rules
 │   ├── src/document.rs             text format and edit revisions
@@ -38,6 +39,7 @@ TexCraft-Studio/
 ├── docs/                           decisions, milestones, and design
 └── apps/desktop/
     ├── package.json and package-lock.json
+    ├── scripts/build-installer.mjs Windows installer version and release assets
     ├── src/App.svelte              window, dialogs, and save coordination
     ├── src/lib/                    CodeMirror tabs, project files, outline, and typed bridge
     ├── tests/                      Playwright workflows with simulated IPC

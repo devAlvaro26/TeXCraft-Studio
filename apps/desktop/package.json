@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "npm run check && vite build",
+    "build:installer": "node scripts/build-installer.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "playwright test",
     "tauri": "tauri"
