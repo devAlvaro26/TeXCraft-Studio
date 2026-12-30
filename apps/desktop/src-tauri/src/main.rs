@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod project;
 mod session;
 
 use std::io::Write;
@@ -51,6 +52,53 @@ async fn open_document(
         session.open(current, &path).map(Some)
     })
     .await
+}
+
+#[tauri::command]
+async fn open_project(
+    window: WebviewWindow,
+    state: State<'_, Workspace>,
+    current: Option<u32>,
+) -> Result<Option<project::OpenedProject>, Failure> {
+    let selection = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Open a LaTeX project")
+        .blocking_pick_folder();
+    let Some(selection) = selection else {
+        return Ok(None);
+    };
+    let folder = selection
+        .into_path()
+        .map_err(|_| Failure::new("path", "Choose a local folder."))?;
+    run_io(&state, move |session| {
+        session.open_project(current, &folder).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_project_file(
+    state: State<'_, Workspace>,
+    project_id: u32,
+    entry: u32,
+) -> Result<OpenedDocument, Failure> {
+    run_io(&state, move |session| session.open_entry(project_id, entry)).await
+}
+
+#[tauri::command]
+async fn set_main_document(
+    state: State<'_, Workspace>,
+    project_id: u32,
+    id: u32,
+) -> Result<u32, Failure> {
+    run_io(&state, move |session| session.set_main(project_id, id)).await
+}
+
+#[tauri::command]
+async fn close_project(state: State<'_, Workspace>, project_id: u32) -> Result<(), Failure> {
+    run_io(&state, move |session| session.close_project(project_id)).await
 }
 
 fn example_path(directory: &Path) -> std::io::Result<PathBuf> {
@@ -107,6 +155,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             open_document,
+            open_project,
+            open_project_file,
+            set_main_document,
+            close_project,
             open_example,
             save_document,
             reload_document,

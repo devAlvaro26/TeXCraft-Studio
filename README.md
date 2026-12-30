@@ -4,9 +4,9 @@ TexCraft Studio is a local LaTeX editor for desktop computers. The first release
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
-**Current status · H1.2** — Open a local LaTeX document, follow its outline, edit with syntax highlighting, search and replace, undo, and save. TexCraft Studio checks for conflicting changes on disk and warns before closing an unsaved document. Multi-file projects come next in H1.3. Compilation and PDF preview are planned for H2.
+**Current status · H1.3** — Open a local project folder, choose the main document, and edit several source files in tabs. Each tab keeps its own selection, scroll position, undo history, and save state. TexCraft Studio checks for conflicting changes on disk and warns before closing unsaved files. Local builds come next in H2.1, followed by PDF preview and clickable diagnostics in H2.2.
 
-![TexCraft Studio on Windows showing the outline and LaTeX source of Circle Geometry](docs/editor.png)
+![TexCraft Studio on Windows with main.tex selected as the main document and a geometry chapter open in a second tab](docs/project.png)
 
 See the [interface guide](docs/interface.md) for keyboard controls, desktop checks, and the planned split view.
 
@@ -20,7 +20,9 @@ npm ci
 npm run tauri -- dev
 ```
 
-Press `Ctrl+O` to select an existing UTF-8 file or choose **Open example** to try a small document. The example is created once in the app's local data folder. Saving it preserves your edits between sessions. Editing works offline without a TeX installation or an account.
+Choose **Open folder** (`Ctrl+Shift+O`), select a **Main document**, and open other files from the sidebar. Use `Ctrl+Page Up` and `Ctrl+Page Down` to switch tabs. Save one file with `Ctrl+S` or all modified files with `Ctrl+Shift+S`. The folder and main selection last until you close or replace the project.
+
+To edit one existing UTF-8 document, choose **Open file** (`Ctrl+O`). This replaces the current workspace. **Open example** creates an editable document once in the app's local data folder. Editing works offline without a TeX installation or an account.
 
 To build the standalone Windows executable, run `npm run tauri -- build --no-bundle` in `apps/desktop`. Launch `target/release/texcraft-desktop.exe` from the repository root. This development milestone does not include an installer.
 
@@ -60,6 +62,4 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 
 Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
 
-> Use $texcraft-ui and $texcraft-rust to implement H1.3 from docs/roadmap.md. Select a project folder and main file, open a chapter, and switch tabs while preserving edits, undo history, and the main file selection. Reuse the existing save safeguards. Report what you verified in the desktop webview.
-
-For the H2 build process, combine `$texcraft-latex` and `$texcraft-rust`.
+> Use $texcraft-latex, $texcraft-rust, and $texcraft-ui to implement H2.1 from docs/roadmap.md. Check for MiKTeX, Perl, and latexmk. On an explicit build request, save modified files and compile the selected main document in the background. Handle conflicts, missing tools, and cancellation without losing edits. Verify with a disposable project and the local TeX tests.

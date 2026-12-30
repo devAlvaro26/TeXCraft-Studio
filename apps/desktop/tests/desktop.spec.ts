@@ -2,6 +2,9 @@ import { expect, test, type Page } from '@playwright/test'
 
 interface Host {
   text: string
+  files: { path: string, text: string }[]
+  main: number | null
+  conflictEntry?: number
   cancelPicker: boolean
   invalidFile: boolean
   conflict: boolean
@@ -19,11 +22,19 @@ declare global {
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     const host: Host = window.host = {
+      files: [
+        { path: 'main.tex', text: '\\input{parts/data}\n' },
+        { path: 'parts/data.tex', text: '\\section{Data}\nArea\n' + 'Long chapter\n'.repeat(160) },
+        { path: 'parts/references.bib', text: 'Bibliography' },
+      ],
+      main: null,
       text: '\\section{Introduction}\nFirst line\n\\subsection{Area}\nA = πr²\n',
       cancelPicker: false, invalidFile: false, conflict: false, pauseWrite: false, destroyed: false,
     }
     let id = 0
     let revision = 0
+    let project: number | null = null
+    const entries = new Map<number, { entry: number, revision: number }>()
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
@@ -31,12 +42,35 @@ test.beforeEach(async ({ page }) => {
         transformCallback: (callback: (event: unknown) => void) => () =>
           callback({ id: 1, event: 'tauri://close-requested', payload: null }),
         async invoke(command: string, args: Record<string, unknown>) {
+          const target = entries.get(Number(args?.id))
+          if (args?.projectId !== undefined && args.projectId !== project) throw new Error('Wrong project')
           switch (command) {
             case 'plugin:event|listen':
               if (args.event === 'tauri://close-requested') host.closeWindow = args.handler as () => void
               return 1
             case 'plugin:window|destroy':
               host.destroyed = true
+              return
+            case 'open_project':
+              if (host.cancelPicker) return null
+              project = ++id
+              entries.clear()
+              host.main = null
+              return { id: project, name: 'Geometry α', files: host.files.map(({ path }) =>
+                ({ path, mainEligible: path.endsWith('.tex') })) }
+            case 'open_project_file': {
+              const entry = Number(args.entry)
+              const { path, text } = host.files[entry]
+              entries.set(++id, { entry, revision: 0 })
+              return { id, entry, revision: 0, name: path.split('/').at(-1), path, text, lineEnding: 'LF', hasBom: false }
+            }
+            case 'set_main_document':
+              if (!target) throw new Error('Unknown file')
+              host.main = target.entry
+              return host.main
+            case 'close_project':
+              project = null
+              entries.clear()
               return
             case 'open_document':
               if (host.cancelPicker) return null
@@ -46,8 +80,16 @@ test.beforeEach(async ({ page }) => {
             case 'reload_document':
               break
             case 'close_document':
+              entries.delete(Number(args.id))
               return
             case 'save_document':
+              if (target) {
+                if (target.revision !== args.revision) throw new Error('Stale save')
+                if (host.conflictEntry === target.entry) throw { code: 'conflict', message: 'File changed on disk.' }
+                if (host.pauseWrite) await new Promise<void>(resolve => { host.finishWrite = resolve })
+                host.files[target.entry].text = String(args.text)
+                return ++target.revision
+              }
               if (id !== args.id || revision !== args.revision) throw new Error('Stale save')
               if (host.conflict) throw { code: 'conflict', message: 'File changed on disk.' }
               if (host.pauseWrite) await new Promise<void>(resolve => { host.finishWrite = resolve })
@@ -58,7 +100,7 @@ test.beforeEach(async ({ page }) => {
           }
           revision = 0
           const name = 'Chapter α ' + 'long title '.repeat(16) + '.tex'
-          return { id: ++id, revision, text: host.text, name, path: name, lineEnding: 'CRLF', hasBom: true }
+          return { id: ++id, entry: null, revision, text: host.text, name, path: name, lineEnding: 'CRLF', hasBom: true }
         },
       },
     })
@@ -209,4 +251,148 @@ test.describe('compact layout', () => {
       await expect(status(page)).toBeInViewport()
     }
   })
+})
+
+const mainFile = (page: Page) => page.getByLabel('Main document', { exact: true })
+const tab = (page: Page, name: string) => page.getByRole('tab', { name: new RegExp(name) })
+
+async function openProject(page: Page) {
+  await expect(button(page, 'Open folder')).toBeEnabled()
+  await page.keyboard.press('Control+Shift+o')
+  await expect(mainFile(page)).toBeFocused()
+  await expect(mainFile(page).locator('option')).toHaveCount(3)
+  await mainFile(page).selectOption({ label: 'main.tex' })
+  await expect(source(page)).toBeFocused()
+  await expect(mainFile(page)).toHaveValue('0')
+}
+
+test('project tabs retain independent edits, selection, scroll, and history', async ({ page }) => {
+  await openProject(page)
+  await page.keyboard.insertText('Title')
+  await button(page, 'data.tex').click()
+  await expect(source(page)).toBeFocused()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('Area formula')
+  await page.keyboard.press('Shift+Home')
+  const scroll = () => page.getByRole('tabpanel').locator('.cm-scroller').evaluate(el => el.scrollTop)
+  await expect.poll(scroll).toBeGreaterThan(1000)
+  const position = await scroll()
+  await tab(page, 'main.tex').click()
+  await expect(source(page)).toContainText('Title')
+  await page.keyboard.press('Control+z')
+  await expect(status(page)).toHaveText('Saved')
+  await page.keyboard.press('Control+PageDown')
+  await expect(tab(page, 'data.tex')).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(scroll).toBeCloseTo(position, 0)
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('Area formula')
+  await page.keyboard.press('Control+z')
+  await expect(status(page)).toHaveText('Saved')
+  await page.keyboard.press('Control+y')
+  await page.keyboard.press('Control+s')
+  await expect(status(page)).toHaveText('Saved')
+  expect(await page.evaluate(() => window.host.files[1].text)).toContain('Area formula')
+  expect(await page.evaluate(() => window.host.main)).toBe(0)
+  await button(page, 'data.tex').click()
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  await tab(page, 'main.tex').click()
+  await page.keyboard.press('Control+w')
+  await expect(tab(page, 'main.tex')).toHaveCount(0)
+  await expect(mainFile(page)).toHaveValue('0')
+  await page.keyboard.press('Control+w')
+  await expect(page.getByRole('tab')).toHaveCount(0)
+  await page.getByRole('button', { name: /main.tex/ }).click()
+  await expect(source(page)).toBeFocused()
+})
+
+test('cancel close, cancel replacement, then save all and close a project', async ({ page }) => {
+  await openProject(page)
+  await page.keyboard.insertText('Local title')
+  await button(page, 'data.tex').click()
+  await expect(source(page)).toBeFocused()
+  await page.keyboard.insertText('Local chapter')
+  await page.evaluate(() => window.host.closeWindow!())
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('main.tex and parts/data.tex')
+  await button(page, 'Cancel').click()
+  await expect(source(page)).toContainText('Local chapter')
+  await tab(page, 'main.tex').click()
+  await expect(source(page)).toContainText('Local title')
+  await page.evaluate(() => { window.host.cancelPicker = true })
+  await button(page, 'Open folder').click()
+  await button(page, 'Discard all').click()
+  await expect(source(page)).toBeFocused()
+  await expect(page.getByRole('tab', { name: /Unsaved changes/ })).toHaveCount(2)
+  await button(page, 'Close project').click()
+  await button(page, 'Save all').click()
+  await expect(button(page, 'Open example')).toBeVisible()
+  expect(await page.evaluate(() => window.host.files.map(file => file.text))).toEqual([
+    expect.stringContaining('Local title'), expect.stringContaining('Local chapter'), 'Bibliography',
+  ])
+})
+
+test('a conflict in a background tab stops closing and identifies the unsaved file', async ({ page }) => {
+  await openProject(page)
+  await page.keyboard.insertText('Title')
+  await button(page, 'data.tex').click()
+  await expect(source(page)).toBeFocused()
+  await page.keyboard.insertText('Unsaved text')
+  await tab(page, 'main.tex').click()
+  await page.evaluate(() => { window.host.conflictEntry = 1 })
+  await button(page, 'Close project').click()
+  await button(page, 'Save all').click()
+  await expect(button(page, 'Reload from disk')).toBeVisible()
+  await expect(source(page)).toContainText('Unsaved text')
+  await expect(page.getByRole('tab', { name: /Unsaved changes/ })).toHaveCount(1)
+  await expect(mainFile(page)).toHaveValue('0')
+  await page.keyboard.press('Control+w')
+  await button(page, 'Discard').click()
+  await expect(source(page)).toContainText('Title')
+  await expect(status(page)).toHaveText('Saved')
+})
+
+test('many tabs stay navigable by arrow keys and disambiguate duplicate names', async ({ page }) => {
+  await page.evaluate(() => {
+    for (let i = 0; i < 10; i++) window.host.files.push({ path: i + '/data.tex', text: 'Chapter ' + i })
+  })
+  await button(page, 'Open folder').click()
+  await mainFile(page).selectOption('0')
+  await expect(source(page)).toBeFocused()
+  for (let i = 0; i < 10; i++) {
+    await page.getByTitle(i + '/data.tex', { exact: true }).click()
+    await expect(source(page)).toHaveText('Chapter ' + i)
+  }
+  await page.setViewportSize({ width: 512, height: 360 })
+  const last = tab(page, '9/data.tex')
+  await last.focus()
+  await page.keyboard.press('Home')
+  await expect(tab(page, 'main.tex')).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect(last).toBeFocused()
+  await expect(last).toBeInViewport()
+  await expect(source(page)).toHaveText('Chapter 9')
+  await expect(button(page, 'Close project')).toBeInViewport()
+  await expect(mainFile(page)).toHaveValue('0')
+})
+
+test('Save all captures every tab at the time of the request', async ({ page }) => {
+  await openProject(page)
+  await page.keyboard.insertText('Title')
+  await button(page, 'data.tex').click()
+  await expect(source(page)).toBeFocused()
+  await page.keyboard.insertText('Initial')
+  await mainFile(page).selectOption('1')
+  await expect(mainFile(page)).toHaveValue('1')
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  await page.evaluate(() => { window.host.pauseWrite = true })
+  await page.keyboard.press('Control+Shift+s')
+  await page.waitForFunction(() => !!window.host.finishWrite)
+  await page.keyboard.insertText('Later')
+  await page.evaluate(() => {
+    window.host.pauseWrite = false
+    window.host.finishWrite!()
+  })
+  await expect.poll(() => page.evaluate(() => window.host.files[1].text)).toContain('Initial')
+  expect(await page.evaluate(() => window.host.files[1].text)).not.toContain('Later')
+  await expect(source(page)).toContainText('InitialLater')
+  await expect(status(page)).toHaveText('Unsaved changes')
 })

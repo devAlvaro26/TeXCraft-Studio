@@ -7,8 +7,8 @@ The first usable release arrives at **H2**. An author can keep a thesis open, ed
 | H0 · Complete | Rust foundation, build profiles, initial log parser, and project skills | The quick checks and both integration fixtures pass with MiKTeX using pdfLaTeX, XeLaTeX, and LuaLaTeX |
 | H1.1 · Complete | Open and save a document in Rust | Editing preserves file format, detects external changes, and protects the original if a save fails |
 | H1.2 · Complete | First Tauri window with Svelte and CodeMirror | Open a `.tex` file from a dialog, edit, undo, save, and reopen it. Warn before closing with unsaved changes |
-| H1.3 · Next | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
-| H2.1 | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
+| H1.3 · Complete | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
+| H2.1 · Next | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
 | H2.2 | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
 | H3 | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
 | H4 | Scientific documents and build profiles | Test TeX Live, BibTeX, Biber, indexes, images, engine-specific fonts, and incremental caching with real documents |
@@ -24,9 +24,11 @@ The [document tests](../crates/texcraft-core/tests/document.rs) cover the format
 
 ## H1.2 desktop verification
 
-The [Windows desktop check](interface.md#desktop-check) passed with the release executable and a disposable copy of the bundled example. The [browser tests](../apps/desktop/tests/desktop.spec.ts) also cover delayed saves, rapid close requests, and failed file selection. The host keeps one active document. Compare, Save As, and crash recovery remain future work.
+The [Windows desktop check](interface.md#desktop-check) passed with the release executable and a disposable copy of the bundled example. The [browser tests](../apps/desktop/tests/desktop.spec.ts) also cover delayed saves, rapid close requests, and failed file selection. Compare, Save As, and crash recovery remain future work.
 
 ## H1.3 acceptance scenario
+
+The project workflow passed on Windows with a disposable folder. The [project checks](interface.md#project-check) cover both successful saves and conflicts in background tabs. Main document selection is per session. Reopening the folder refreshes the source list.
 
 Use a copy of the [reference project](../crates/texcraft-core/tests/fixtures/references). Select its folder and choose `main.tex` as the main document. Open `parts/data.tex`, make an edit, and switch to `main.tex`. Return to the chapter, undo, redo, and save. Check the selection, scroll position, and independent undo history in both tabs. The main document must stay selected for future builds. Cancel a close with unsaved edits in both tabs and verify that neither buffer is lost.
 

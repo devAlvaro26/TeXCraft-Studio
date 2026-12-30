@@ -1,20 +1,42 @@
 # The workspace
 
-## Single-document editor
+## Project editor
 
-The [Windows screenshot](editor.png) shows the current editor. **Open file** uses the native picker. **Open example** creates an editable copy of [Circle Geometry](../apps/desktop/src-tauri/examples/circle.tex) in the app's local data folder on first use. The file tab shows its full path on hover. The footer tracks unsaved changes, cursor position, and file format.
+![Main document, two edited tabs, project files, and the current chapter outline on Windows](project.png)
+
+**Open folder** uses the native picker. Choose a `.tex` or `.ltx` file from **Main document** to open it and mark it as the root for future builds. Open chapters, bibliography files, and other sources from the file tree. Changing tabs or closing a tab preserves the main selection. Closing or replacing the project clears it. Reopen the folder to pick up newly added files.
+
+Each modified tab has a dot. The footer describes the active document. Tab labels include relative paths when names repeat. Hover over a tab to inspect its full path. The close button in the editor toolbar closes the current tab. The one beside the folder name closes the project. If several files have edits, choose **Save all**, **Discard all**, or **Cancel**. A failed save stops the operation and selects the affected file. Any files already saved stay saved.
+
+**Open file** replaces the workspace with a [single document](editor.png). **Open example** creates an editable copy of [Circle Geometry](../apps/desktop/src-tauri/examples/circle.tex) in the app's local data folder on first use.
 
 | Action | Windows shortcut |
 | --- | --- |
+| Open a project folder | `Ctrl+Shift+O` |
 | Open, save, close document | `Ctrl+O`, `Ctrl+S`, `Ctrl+W` |
+| Save all modified files | `Ctrl+Shift+S` |
+| Previous or next tab | `Ctrl+Page Up`, `Ctrl+Page Down` |
+| Navigate while focused on a tab | Left or right arrow, `Home`, `End` |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Y` |
 | Find and replace | `Ctrl+F` |
-| Move between source and outline or toolbar | `F6` |
+| Move between source and sidebar or toolbar | `F6` |
 | Leave the editor in tab order | `Tab` or `Shift+Tab` |
 | Show keyboard shortcuts | `F1` |
 | Dismiss a dialog or search | `Esc` |
 
 ### Desktop check
+
+#### Project check
+
+1. Copy the [reference project](../crates/texcraft-core/tests/fixtures/references) to a temporary path with spaces and Unicode characters. Open its folder. Choose `main.tex` in **Main document**.
+2. Open `parts/data.tex` and edit the second line. Select the inserted text. Switch to the main document and make another edit. Return to the chapter, verify the selection, undo, redo, and save. Check the original file format and verify the main file on disk is unchanged.
+3. Add enough lines to scroll, move to the end of the chapter, and switch tabs twice. Check that the viewport and main document selection survive. Close the window and cancel. Check both edits.
+4. Choose **Open folder**, then **Discard all**, then cancel the native picker. Verify both tabs still have their edits.
+5. Modify the chapter from another editor. Close the project and choose **Save all**. With the main tab first, the main edit should save. The conflicting chapter should stay open and preserve both versions. Confirm a reload, close the chapter, and check the main tab and selection.
+
+The Windows release passed this check in WebView2 at 125% system scaling. Chrome tests also covered a delayed Save all, duplicate names, and keyboard navigation through eleven tabs in a narrow window.
+
+#### Standalone document check
 
 1. Launch the [Windows build](../README.md#get-started). Use a temporary copy of the example with a UTF-8 BOM, CRLF line endings, spaces, and a Unicode path.
 2. Press `Ctrl+O`, select that copy, and verify editor focus and file format. Select **Area** in the outline and verify line 12. Check the source in both themes.

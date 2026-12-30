@@ -39,9 +39,9 @@ TexCraft-Studio/
 └── apps/desktop/
     ├── package.json and package-lock.json
     ├── src/App.svelte              window, dialogs, and save coordination
-    ├── src/lib/                    CodeMirror editor, outline, and typed bridge
+    ├── src/lib/                    CodeMirror tabs, project files, outline, and typed bridge
     ├── tests/                      Playwright workflows with simulated IPC
-    └── src-tauri/                  Rust host, session, example, and permissions
+    └── src-tauri/                  Rust host, project catalog, session, and permissions
 ```
 
 ### Desktop dependencies
@@ -55,7 +55,7 @@ TexCraft-Studio/
 
 The [core document](../crates/texcraft-core/src/document.rs) accepts UTF-8 with or without a byte order mark (BOM). The editor receives LF separators, including any final newline. The original BOM and LF or CRLF style are restored on export. Files without separators default to LF for new lines. Deliberately adding or removing a final newline is an edit. Invalid UTF-8, null bytes, standalone carriage returns, and mixed separators cause an error before any write.
 
-The [file adapter](../crates/texcraft-io/src/lib.rs) opens one existing document at a time per session. Use `DocumentFile::open`, read `document().text()`, submit edited text with `set_text`, and call `save` for synchronous use. Local revisions start at zero and advance only for distinct, valid edits. The disk version separately records the last confirmed revision, file identity, and exact bytes.
+Each [file adapter](../crates/texcraft-io/src/lib.rs) manages one existing document. Use `DocumentFile::open`, read `document().text()`, submit edited text with `set_text`, and call `save` for synchronous use. Local revisions start at zero and advance only for distinct, valid edits. The disk version separately records the last confirmed revision, file identity, and exact bytes.
 
 The adapter exposes three steps for callers that manage asynchronous writes directly.
 
@@ -73,6 +73,14 @@ The desktop host runs the adapter's combined `save` on a blocking worker. The UI
 - Windows excludes competing writers during staging and releases the handle just before replacement. Unix uses an advisory lock and copies the original read, write, and execute bits. The final check and rename are separate operations. A competing writer can still race them. Use trusted local directories. The adapter does not provide hostile-path isolation or guarantee directory durability after power loss.
 - Replacement creates a new file identity. Custom access control lists, ownership, alternate streams, extended attributes, and other special metadata may change or be lost. Files requiring those properties need additional platform support before in-place editing.
 
+## Multi-file projects
+
+Rust keeps a [catalog](../apps/desktop/src-tauri/src/project.rs) for the folder chosen in the native picker. Opening a folder scans names once and lists `.tex`, `.ltx`, `.bib`, `.sty`, and `.cls` files, ignoring case. The scan skips dot-prefixed directories, symbolic links, and Windows reparse points. It stops with an error after 50,000 directory entries to bound the work of indexing a large folder. Opening an empty, unreadable, or oversized folder leaves the current workspace intact.
+
+The catalog keeps native paths. The UI receives display names and uses array indices scoped to the current project ID. The host checks parent directories again during open, reload, and save. Each open file has its own document ID and disk version. The main selection refers to a catalog entry, so it remains valid when the tab closes or reloads. The folder and main selection live in memory until the project closes. Opening a project never starts a TeX process.
+
+Each [document tab](../apps/desktop/src/lib/tab.svelte.ts) keeps a mounted CodeMirror view. Only the selected panel is visible. This preserves selection, history, and scrolling at the cost of retaining editor state for every open tab. Closing a tab destroys its view. Save all captures every requested snapshot before the first write, then writes in tab order. On failure it stops, selects the failed tab, and cancels any pending close. Earlier successful writes remain on disk. A canceled or failed replacement leaves all tabs mounted, even after choosing Discard all.
+
 ## State ownership
 
 | Data | Owner | Invariant |
@@ -83,7 +91,7 @@ The desktop host runs the adapter's combined `save` on a blocking worker. The UI
 | Builds and artifacts | Rust build coordinator | Only the current job can publish its PDF, map, and diagnostics |
 | Panels, zoom, and theme | Svelte | View preferences never modify LaTeX sources |
 
-Keep documents in their original folders. The single-document window persists its theme in webview local storage. The release executable works without a database, server, or account.
+Keep documents in their original folders. The window persists its theme in webview local storage. The release executable works without a database, server, or account.
 
 ## Planned build sequence
 
@@ -116,17 +124,20 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 
 | Command | Contract |
 | --- | --- |
-| `open_document(current)` | Pass the current numeric ID or `null`. The native picker returns a selection to Rust. Canceling returns `null`. Failed opens preserve the current document. |
-| `open_example()` | With no active document, create or reopen `Circle Geometry.tex` in the local app data directory. Never overwrite an existing example on open. |
-| `save_document(id, revision, text)` | Require the active ID and last acknowledged revision. Rust checks the disk version and returns the saved revision. |
+| `open_project(current)` | Pick a folder and return `{ id, name, files }`. Each source has a relative display `path` and `mainEligible` flag. Canceling returns `null`. |
+| `open_project_file(projectId, entry)` | Require a valid catalog index. The UI selects an existing tab directly and the host rejects duplicate opens. |
+| `set_main_document(projectId, id)` | Require an open `.tex` or `.ltx` document from this project. Return the confirmed catalog index. |
+| `close_project(projectId)` | Release the folder, main selection, and all open files. |
+| `open_document(current)` | Pick a standalone document. Canceling returns `null`. |
+| `open_example()` | With no workspace open, create or reopen `Circle Geometry.tex` in the local app data directory. Never overwrite an existing example on open. |
+| `save_document(id, revision, text)` | Require an open document ID and its last acknowledged revision. Rust checks the disk version and returns the saved revision. |
 | `reload_document(id)` | Reopen the current path with a fresh ID after the user confirms discarding edits. |
-| `close_document(id)` | Release the active file after handling pending edits. |
+| `close_document(id)` | Release one file after handling pending edits. |
 
-Open and reload replies contain `id`, `name`, display `path`, normalized `text`, `lineEnding`, `hasBom`, and `revision`. The host reports failures as `{ code, message }`. The UI uses `conflict` to offer a confirmed reload. The file adapter owns the disk version. Every successful open invalidates earlier IDs.
+For replacement commands, `current` is the project ID, standalone document ID, or `null` at startup. Document replies contain `id`, `entry` (null for standalone files), `name`, display `path`, normalized `text`, `lineEnding`, `hasBom`, and `revision`. The host reports failures as `{ code, message }`. The UI uses `conflict` to offer a confirmed reload. Replacing the workspace invalidates its IDs. Reloading a single document invalidates only that document's old ID.
 
 ### Planned extensions
 
-- `open_project` will return a project ID and metadata for a folder chosen in a native dialog.
 - `start_build(projectId, revision, profileId)` returns a `buildId`. `cancel_build(buildId)` cancels only that job. A [Tauri channel](https://v2.tauri.app/develop/calling-rust/) carries batched messages and a single final result. Show a summary and limit the amount of log data held in memory.
 - `read_preview(artifactId)` returns the bytes of an authorized artifact. Avoid Base64 for large PDFs. Keep the previous version until the new one passes validation. In H3, use the same ID to select the SyncTeX map.
 - For LSP, document conversions between protocol positions, CodeMirror offsets, and Rust UTF-8 byte offsets. Test CRLF, accented characters, and characters outside the Basic Multilingual Plane. TeX line numbers start at 1.

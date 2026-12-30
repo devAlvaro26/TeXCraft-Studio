@@ -3,12 +3,20 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 
 export interface OpenedDocument {
   id: number
+  entry: number | null
   name: string
   path: string
   text: string
   revision: number
   lineEnding: 'CRLF' | 'LF'
   hasBom: boolean
+}
+
+export interface Project {
+  id: number
+  name: string
+  files: { path: string, mainEligible: boolean }[]
+  main: number | null
 }
 
 export interface Failure {
@@ -29,6 +37,11 @@ export function asFailure(error: unknown): Failure {
 // Paths returned to the frontend are display text only. All commands refer
 // to the document selected by the native host, never to a user-supplied path.
 export const desktop = {
+  folder: (current: number | null) => invoke<Omit<Project, 'main'> | null>('open_project', { current }),
+  openEntry: (projectId: number, entry: number) =>
+    invoke<OpenedDocument>('open_project_file', { projectId, entry }),
+  setMain: (projectId: number, id: number) => invoke<number>('set_main_document', { projectId, id }),
+  closeProject: (projectId: number) => invoke<void>('close_project', { projectId }),
   open: (current: number | null) => invoke<OpenedDocument | null>('open_document', { current }),
   example: () => invoke<OpenedDocument>('open_example'),
   reload: (id: number) => invoke<OpenedDocument>('reload_document', { id }),
