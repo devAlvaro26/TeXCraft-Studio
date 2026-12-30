@@ -15,6 +15,7 @@ Each modified tab has a dot. The footer describes the active document. Tab label
 | Open a project folder | `Ctrl+Shift+O` |
 | Open, save, close document | `Ctrl+O`, `Ctrl+S`, `Ctrl+W` |
 | Save all modified files | `Ctrl+Shift+S` |
+| Compile the selected main or standalone document | `Ctrl+Enter` |
 | Previous or next tab | `Ctrl+Page Up`, `Ctrl+Page Down` |
 | Navigate while focused on a tab | Left or right arrow, `Home`, `End` |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Y` |
@@ -25,6 +26,16 @@ Each modified tab has a dot. The footer describes the active document. Tab label
 | Dismiss a dialog or search | `Esc` |
 
 ### Desktop check
+
+#### Build check
+
+1. Copy the [reference project](../crates/texcraft-core/tests/fixtures/references). Select `main.tex` as the main document and edit `parts/data.tex`. Press `Ctrl+Enter`. Cancel the trust dialog and verify the edit remains unsaved.
+2. Press `Ctrl+Enter` again and choose **Trust and compile**. Verify that the chapter saves, the editor keeps focus, and the status changes to **PDF ready**. Open **Build log** to check the engine options. Export to a new PDF and check the edited content and the reference to Section 1.
+3. Add `\TexCraftUndefined` on line 2 of the chapter. Compile again. Check the chapter name and line number in the error message and verify **Export previous PDF** remains available.
+4. Undo the error and compile. Type while the job runs, then choose **Cancel**. Verify the new edit remains unsaved. Start another build and close the project while it runs. The next workspace must start without build results.
+5. Launch a separate test process with Perl and Git absent from its PATH. Verify the missing-Perl explanation and **Retry**. Leave the user's environment unchanged.
+
+The [Windows screenshot](build.png) shows a successful build. Progress uses a labeled indeterminate indicator and a status message. The log opens on demand and stays outside the live region. The previous PDF remains exportable after errors and cancellation. The in-app PDF viewer is planned for H2.2.
 
 #### Project check
 

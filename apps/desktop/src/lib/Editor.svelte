@@ -9,12 +9,13 @@
     tabs: DocumentTab[]
     active: DocumentTab | null
     project: Project | null
+    building: boolean
     open: (entry: number, main?: boolean) => void
     select: (tab: DocumentTab, focus?: boolean) => void
     close: () => void
   }
 
-  let { tabs, active, project, open, select, close }: Props = $props()
+  let { tabs, active, project, building, open, select, close }: Props = $props()
   let side: HTMLElement | undefined = $state()
   let tablist: HTMLDivElement | undefined = $state()
   let showSidebar = $state(window.matchMedia('(min-width: 760px)').matches)
@@ -64,7 +65,7 @@
   {#if expanded}
     <aside bind:this={side} aria-label={project ? 'Project and outline' : 'Document outline'}>
       {#if project}
-        <ProjectFiles {project} active={active?.file.entry ?? null} {open} />
+        <ProjectFiles {project} active={active?.file.entry ?? null} {open} {building} />
       {/if}
       {#if active}
         <h2><ListTree size={17} /> Outline</h2>

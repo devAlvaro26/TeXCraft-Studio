@@ -100,7 +100,7 @@ impl DiskVersion {
         })
     }
 
-    fn verify(&self, path: &Path) -> Result<(), FileError> {
+    pub(super) fn verify(&self, path: &Path) -> Result<(), FileError> {
         let current = Self::read(path).map_err(missing_is_conflict)?;
         if current.id != self.id || current.bytes != self.bytes {
             return Err(FileError::Conflict);

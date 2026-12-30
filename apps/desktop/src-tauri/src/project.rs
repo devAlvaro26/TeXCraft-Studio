@@ -8,7 +8,7 @@ use crate::session::Failure;
 pub struct Project {
     pub id: u32,
     pub main: Option<u32>,
-    root: PathBuf,
+    pub root: PathBuf,
     files: Vec<PathBuf>,
 }
 

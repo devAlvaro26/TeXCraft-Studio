@@ -69,6 +69,14 @@ impl DocumentFile {
         self.saved.revision
     }
 
+    /// Check the exact file and bytes before a build, without writing to disk.
+    pub fn verify_saved(&self) -> Result<(), FileError> {
+        if self.is_dirty() {
+            return Err(FileError::Conflict);
+        }
+        self.saved.verify(&self.path)
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.document.revision() != self.saved_revision()
     }

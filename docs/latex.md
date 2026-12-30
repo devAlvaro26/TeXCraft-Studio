@@ -2,7 +2,22 @@
 
 ## What the core does today
 
-[The Rust core](../crates/texcraft-core/src/latexmk.rs) selects `latexmk` options for each distribution and engine. [The log parser](../crates/texcraft-core/src/diagnostics.rs) recognizes `file:line: message` records, preserves the colon in a Windows drive letter, and returns a positive line number. It tries to reconstruct paths wrapped at 79 or 80 bytes, the widths observed in MiKTeX. This heuristic may require checking the original log for other widths, encodings, or multiline messages. Only the [opt-in integration tests](../crates/texcraft-core/tests/latexmk.rs) currently run TeX.
+[The Rust core](../crates/texcraft-core/src/latexmk.rs) selects `latexmk` options for each distribution and engine. [The log parser](../crates/texcraft-core/src/diagnostics.rs) recognizes `file:line: message` records, preserves the colon in a Windows drive letter, and returns a positive line number. It tries to reconstruct paths wrapped at 79 or 80 bytes, the widths observed in MiKTeX. This heuristic may require checking the original log for other widths, encodings, or multiline messages. The [desktop compiler](../apps/desktop/src-tauri/src/build/mod.rs) uses this shared policy with MiKTeX and pdfLaTeX.
+
+## Desktop setup
+
+Choose **Compile** or press `Ctrl+Enter` in an open document or project. Check the target in the trust prompt. Only approve sources and included files that you trust. TexCraft Studio remembers the decision for the current workspace in memory.
+
+| Report | What to check |
+| --- | --- |
+| MiKTeX or pdfLaTeX unavailable | Install MiKTeX and place its executable directory first on PATH. Check `pdflatex --version`. |
+| Missing Perl | Install Perl and add its bin directory to PATH. Check `perl -v`. On Windows the app also looks for Perl relative to Git on PATH. |
+| Missing or broken latexmk | Install the latexmk package using MiKTeX Console. Check `latexmk -norc -v`. |
+| Missing format | Prepare the pdfLaTeX format in MiKTeX Console. Check `kpsewhich --engine=pdftex pdflatex.fmt`. |
+
+Restart the app after changing PATH. **Retry** runs fresh checks. Git's bundled Perl is a fallback when a standalone Perl executable is missing. The host extends PATH only for its child processes. It never installs tools or changes the global environment.
+
+The host accepts main filenames ending in `.tex` or `.ltx` that contain letters, numbers, spaces, underscores, periods, parentheses, or hyphens. A leading hyphen is rejected so a filename cannot become an option. For a project, choose **Main document** before building. The active chapter does not change this target.
 
 | Tool | Purpose |
 | --- | --- |
@@ -40,23 +55,27 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Check your latexmk and Perl installations.' }
     cargo test --locked --test latexmk -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'The TeX integration tests failed.' }
+    cargo test --locked -p texcraft-desktop -- --ignored --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'The desktop build test failed.' }
 } finally {
     $env:Path = $previousPath
 }
 ```
 
-This workaround depends on the local Git installation. The distributed app should detect a working Perl installation in the user's environment and explain how to fix a missing dependency. Avoid hardcoded Git paths and changes to the global environment.
+The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
 
-The default engine is `pdflatex`. To test another engine, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default.
+The default engine is `pdflatex`. To test another engine in the core fixtures, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default. The desktop test always uses MiKTeX and pdfLaTeX.
 
-**First use of MiKTeX.** Before starting latexmk, the tests run `kpsewhich` to check whether the engine format already exists. For LuaLaTeX, the command is `kpsewhich --engine=luahbtex lualatex.fmt`. If the format is missing, the test stops. MiKTeX's format builder can enable its own installer even when the engine receives `-disable-installer`. During the initial LuaLaTeX validation, this caused an automatic installation of `lua-uni-algos`. Keep this check in the future desktop adapter and separate environment setup from routine builds. Engine options alone cannot guarantee offline operation.
+**First use of MiKTeX.** Before starting latexmk, the tests run `kpsewhich` to check whether the engine format already exists. For LuaLaTeX, the command is `kpsewhich --engine=luahbtex lualatex.fmt`. If the format is missing, the test stops. MiKTeX's format builder can enable its own installer even when the engine receives `-disable-installer`. During the initial LuaLaTeX validation, this caused an automatic installation of `lua-uni-algos`. The desktop adapter checks the pdfLaTeX format before launching latexmk. Prepare formats and packages separately from routine builds. Engine options alone cannot guarantee offline operation.
 
 ## What the fixtures verify
 
-Each test copies only its fixture files to a new directory with a long name and spaces under `target/texcraft-tests/`. The results remain there for inspection.
+Each [core test](../crates/texcraft-core/tests/latexmk.rs) copies only its fixture files to a new directory with a long name and spaces under `target/texcraft-tests/`. The results remain there for inspection.
 
 - **`references`** includes another file and contains a forward reference. The test checks the PDF header, the label in the auxiliary file, the absence of unresolved reference warnings in the final log, and the compressed SyncTeX map.
 - **`error`** includes an undefined command. The test expects a failure exit code and checks that the log identifies the actual file `parts/broken.tex`, line 2, and the expected message. Comparing the complete path catches truncated paths that still end in the right filename.
+
+The [desktop integration test](../apps/desktop/src-tauri/src/build/tests.rs) uses a separate temporary project. It checks PDF and SyncTeX output, export to a new file, protection of an existing PDF, detection of an error in a chapter, cancellation, and retention of the previous PDF.
 
 To check navigation manually, open PowerShell in the output directory of the successful fixture. Query the source position, then use the page, x, and y values from the first match in the reverse query.
 
@@ -69,13 +88,13 @@ synctex edit -o '1:154.247131:189.531387:main.pdf'
 
 The reverse query should point to `parts/data.tex`, line 2. On the original installation, a relative path produced `No tag` and the absolute path worked. Keep track of how the engine's filenames map to real files, including mixed path separators on Windows. An unknown column still allows navigation to the line.
 
-## From test fixtures to desktop builds
+## Desktop build behavior
 
-1. **Select the root and profile.** Start with an explicit project folder and main file. Check that the document belongs to the project and prevent filenames from being treated as options. Resolve trusted tools outside the open folder. A TeX comment never authorizes a command.
-2. **Save and build.** Confirm the revisions on disk, use the main file's directory as the working directory, and preserve subfolders. Test separate output directories before introducing a cache, especially with `\include`, bibliographies, and auxiliary files. Keep the last valid PDF where the engine cannot overwrite it.
+1. **Select the root and profile.** Rust resolves the selected main file from the project catalog. Tool discovery skips relative PATH entries and candidates that resolve inside the workspace. A TeX comment never authorizes a command.
+2. **Save and build.** The app saves all edits and verifies the open documents on disk. It invokes latexmk from the main file's directory with a fresh temporary output directory. External changes after verification can still affect a build. Additional tests for `\include`, bibliographies, and generated auxiliary files remain pending.
 3. **Restrict execution.** Use [`std::process::Command`](https://doc.rust-lang.org/std/process/struct.Command.html) with a resolved executable and separate arguments. Avoid shells and free-form commands. [`-norc`](https://manpages.debian.org/testing/latexmk/latexmk.1.en.html) skips automatic latexmk configuration files, including the user's files. Disable TeX shell escape and automatic package installation in [MiKTeX](https://docs.miktex.org/manual/miktex-pdftex.html). These settings **do not sandbox the process** or guarantee that an unfamiliar document is safe. Require project trust before running tools, including builds on save.
-4. **Supervise the job.** Read both output streams without blocking the UI. Limit runtime and log memory, cancel the process tree, and wait for it to exit. Evaluate Job Objects on Windows. Test cancellation while an auxiliary tool runs. The controlled H0 fixtures run synchronously and do not implement this supervisor.
-5. **Publish results and report diagnostics.** Check the exit code, confirm that the job is current, and validate the new PDF. Keep the complete log on disk during the session. Diagnostics from the latest attempt and the last valid PDF may refer to different revisions. If SyncTeX is missing, keep the preview available and explain why navigation is disabled.
+4. **Supervise the job.** The [supervisor](../apps/desktop/src-tauri/src/build/process.rs) runs probes and compilation on a worker with a shared three-minute deadline. It directs both streams to disk. Canceling stops the process group and waits for exit. Windows uses a Job Object. The editor remains usable during this work.
+5. **Publish results and report diagnostics.** The host checks the job ID, exit code, and PDF header. It keeps the latest successful output and latest failed attempt in temporary directories, including their raw logs. The UI displays up to the last 48 KiB per command as plain text. A failure can show a source path, line, and message. Use **Export PDF** or **Export previous PDF** to keep a copy before closing the workspace or switching the main document. Export requires a new filename.
 
 ## Remaining test coverage
 

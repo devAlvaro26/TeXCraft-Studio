@@ -12,6 +12,10 @@ interface Host {
   finishWrite?: () => void
   closeWindow?: () => void
   destroyed: boolean
+  jobs: { main: unknown, trust: unknown, revisions: unknown }[]
+  finishBuild?: (status: string) => void
+  exported?: number
+  lateProgress?: () => void
 }
 
 declare global {
@@ -28,12 +32,14 @@ test.beforeEach(async ({ page }) => {
         { path: 'parts/references.bib', text: 'Bibliography' },
       ],
       main: null,
+      jobs: [],
       text: '\\section{Introduction}\nFirst line\n\\subsection{Area}\nA = πr²\n',
       cancelPicker: false, invalidFile: false, conflict: false, pauseWrite: false, destroyed: false,
     }
     let id = 0
     let revision = 0
     let project: number | null = null
+    let pdfId: number | null = null
     const entries = new Map<number, { entry: number, revision: number }>()
     Object.assign(window, {
       isTauri: true,
@@ -45,6 +51,26 @@ test.beforeEach(async ({ page }) => {
           const target = entries.get(Number(args?.id))
           if (args?.projectId !== undefined && args.projectId !== project) throw new Error('Wrong project')
           switch (command) {
+            case 'start_build': {
+              if (args.workspace !== (project ?? id)) throw new Error('Wrong workspace')
+              const { main, trust, revisions } = args
+              const buildId = host.jobs.push({ main, trust, revisions })
+              const progress = args.progress as { onmessage: (event: unknown) => void }
+              progress.onmessage({ buildId, phase: 'compiling' })
+              if (buildId === 1) host.lateProgress = () => progress.onmessage({ buildId, phase: 'checking' })
+              const status = await new Promise<string>(resolve => { host.finishBuild = resolve })
+              if (status === 'success') pdfId = buildId
+              const message = status === 'setup' ? 'Install Perl and check PATH.' :
+                status === 'success' ? 'PDF ready' : status === 'canceled' ? 'Build canceled' : 'Build failed'
+              return { status, message, pdfId, log: '<em>Untrusted log</em>' }
+            }
+            case 'cancel_build':
+              if (args.buildId !== host.jobs.length) throw new Error('Wrong build ID')
+              host.finishBuild!('canceled')
+              return
+            case 'export_pdf':
+              host.exported = Number(args.pdfId)
+              return true
             case 'plugin:event|listen':
               if (args.event === 'tauri://close-requested') host.closeWindow = args.handler as () => void
               return 1
@@ -395,4 +421,79 @@ test('Save all captures every tab at the time of the request', async ({ page }) 
   expect(await page.evaluate(() => window.host.files[1].text)).not.toContain('Later')
   await expect(source(page)).toContainText('InitialLater')
   await expect(status(page)).toHaveText('Unsaved changes')
+})
+
+const output = (page: Page) => page.getByRole('region', { name: 'Build output' })
+
+test('compile requires trust, saves the project, and tracks edits during a build', async ({ page }) => {
+  await openProject(page)
+  await page.keyboard.insertText('Title')
+  await button(page, 'data.tex').click()
+  await expect(source(page)).toBeFocused()
+  await page.keyboard.insertText('Chapter')
+  await page.keyboard.press('Control+Enter')
+  await button(page, 'Cancel').click()
+  expect(await page.evaluate(() => window.host.jobs)).toHaveLength(0)
+  await expect(status(page)).toHaveText('Unsaved changes')
+  await page.keyboard.press('Control+Enter')
+  await button(page, 'Trust and compile').click()
+  await expect(output(page)).toContainText('Compiling main.tex')
+  await expect(mainFile(page)).toBeDisabled()
+  await expect(source(page)).toBeFocused()
+  await expect(status(page)).toHaveText('Saved')
+  expect(await page.evaluate(() => window.host.jobs)).toEqual([
+    { main: 0, revisions: [[2, 1], [3, 1]], trust: true },
+  ])
+  expect(await page.evaluate(() => window.host.files[1].text)).toMatch(/^Chapter\\section/)
+  await page.keyboard.insertText('New edit')
+  await page.evaluate(() => window.host.finishBuild!('success'))
+  await expect(status(page)).toHaveText('Unsaved changes')
+  await expect(output(page)).toContainText('Source changed')
+  await button(page, 'Export previous PDF').click()
+  expect(await page.evaluate(() => window.host.exported)).toBe(1)
+  await button(page, 'Compile').click()
+  await expect(output(page)).toContainText('Compiling')
+  await page.evaluate(() => window.host.finishBuild!('failed'))
+  await expect(button(page, 'Export previous PDF')).toBeVisible()
+  await button(page, 'Build log').click()
+  await expect(output(page).getByLabel('Build log output')).toHaveValue('<em>Untrusted log</em>')
+  await expect(output(page).locator('em')).toHaveCount(0)
+  await expect(source(page)).toContainText('New edit')
+})
+
+test('setup guidance, retry, cancel, and close discard no edits or stale jobs', async ({ page }) => {
+  await openProject(page)
+  await button(page, 'Compile').click()
+  await button(page, 'Trust and compile').click()
+  await expect(output(page)).toContainText('Compiling')
+  await page.evaluate(() => window.host.finishBuild!('setup'))
+  await expect(output(page)).toContainText('Install Perl')
+  await button(page, 'Retry').click()
+  await expect(output(page)).toContainText('Compiling')
+  await page.evaluate(() => window.host.lateProgress!())
+  await expect(output(page)).toContainText('Compiling')
+  await page.keyboard.insertText('Edit')
+  await button(page, 'Cancel build').click()
+  await expect(output(page)).toContainText('Build canceled')
+  await expect(source(page)).toContainText('Edit')
+  await expect(status(page)).toHaveText('Unsaved changes')
+  await button(page, 'Compile').click()
+  await expect(output(page)).toContainText('Compiling')
+  await button(page, 'Close project').click()
+  await expect(button(page, 'Open example')).toBeVisible()
+  await expect(output(page)).toHaveCount(0)
+  await openProject(page)
+  await button(page, 'Compile').click()
+  await expect(button(page, 'Trust and compile')).toBeVisible()
+})
+
+test('an unresolved save conflict prevents tool execution', async ({ page }) => {
+  await open(page)
+  await page.keyboard.insertText('Local')
+  await page.evaluate(() => { window.host.conflict = true })
+  await button(page, 'Compile').click()
+  await button(page, 'Trust and compile').click()
+  await expect(button(page, 'Reload from disk')).toBeVisible()
+  await expect(source(page)).toContainText('Local')
+  expect(await page.evaluate(() => window.host.jobs)).toHaveLength(0)
 })

@@ -5,12 +5,13 @@ use serde::Serialize;
 use texcraft_core::LineEnding;
 use texcraft_io::{DocumentFile, FileError};
 
+use crate::build::{Builds, Job};
 use crate::project::{OpenedProject, Project};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenedDocument {
-    id: u32,
+    pub id: u32,
     entry: Option<u32>,
     name: String,
     path: String,
@@ -24,6 +25,8 @@ pub struct OpenedDocument {
 pub struct Failure {
     code: &'static str,
     message: String,
+    #[serde(rename = "documentId", skip_serializing_if = "Option::is_none")]
+    document_id: Option<u32>,
 }
 
 impl Failure {
@@ -31,6 +34,7 @@ impl Failure {
         Self {
             code,
             message: message.into(),
+            document_id: None,
         }
     }
 
@@ -61,6 +65,7 @@ struct OpenFile {
 
 #[derive(Default)]
 pub struct Session {
+    pub builds: Builds,
     next_id: u32,
     project: Option<Project>,
     documents: BTreeMap<u32, OpenFile>,
@@ -90,7 +95,9 @@ impl Session {
         folder: &Path,
     ) -> Result<OpenedProject, Failure> {
         self.check(current)?;
+        self.builds.idle()?;
         let (project, opened) = Project::scan(self.allocate()?, folder)?;
+        self.builds.reset(false);
         self.project = Some(project);
         self.documents.clear();
         Ok(opened)
@@ -116,6 +123,7 @@ impl Session {
     }
 
     pub fn set_main(&mut self, project_id: u32, id: u32) -> Result<u32, Failure> {
+        self.builds.idle()?;
         let entry = self
             .documents
             .get(&id)
@@ -126,11 +134,18 @@ impl Session {
             .as_mut()
             .filter(|p| p.id == project_id)
             .ok_or_else(Failure::stale)?;
-        project.set_main(entry)
+        let changed = project.main != Some(entry);
+        let selected = project.set_main(entry)?;
+        if changed {
+            self.builds.reset(true);
+        }
+        Ok(selected)
     }
 
     pub fn close_project(&mut self, project_id: u32) -> Result<(), Failure> {
         self.project(project_id)?;
+        self.builds.idle()?;
+        self.builds.reset(false);
         self.documents.clear();
         self.project = None;
         Ok(())
@@ -138,7 +153,9 @@ impl Session {
 
     pub fn open(&mut self, current: Option<u32>, path: &Path) -> Result<OpenedDocument, Failure> {
         self.check(current)?;
+        self.builds.idle()?;
         let opened = self.read(path, None)?;
+        self.builds.reset(false);
         self.documents.retain(|id, _| *id == opened.id);
         self.project = None;
         Ok(opened)
@@ -181,9 +198,13 @@ impl Session {
     }
 
     pub fn reload(&mut self, id: u32) -> Result<OpenedDocument, Failure> {
+        self.builds.idle()?;
         let old = self.checked_file(id)?;
         let path = old.file.path().to_owned();
         let opened = self.read(&path, old.entry)?;
+        if self.project.is_none() {
+            self.builds.reset(false);
+        }
         self.documents.remove(&id);
         Ok(opened)
     }
@@ -199,8 +220,65 @@ impl Session {
     }
 
     pub fn close(&mut self, id: u32) -> Result<(), Failure> {
+        if self.project.is_none() {
+            self.builds.idle()?;
+            self.check(Some(id))?;
+            self.builds.reset(false);
+        }
         self.documents.remove(&id).ok_or_else(Failure::stale)?;
         Ok(())
+    }
+
+    pub fn start_build(
+        &mut self,
+        workspace: u32,
+        main: Option<u32>,
+        revisions: &[(u32, u64)],
+        trust: bool,
+    ) -> Result<Job, Failure> {
+        self.check(Some(workspace))?;
+        self.builds.idle()?;
+        if revisions.len() != self.documents.len() {
+            return Err(Failure::stale());
+        }
+        for (&id, open) in &self.documents {
+            if !revisions.contains(&(id, open.file.saved_revision())) {
+                return Err(Failure::stale());
+            }
+            self.checked_file(id)?
+                .file
+                .verify_saved()
+                .map_err(|error| {
+                    let mut failure = Failure::from(error);
+                    failure.document_id = Some(id);
+                    failure
+                })?;
+        }
+        let (root, path) = if let Some(project) = &self.project {
+            let entry = project
+                .main
+                .ok_or_else(|| Failure::new("main", "Choose the main document in the sidebar."))?;
+            if main != Some(entry) {
+                return Err(Failure::stale());
+            }
+            let path = project.path(entry)?;
+            // A closed main tab still needs file type and link validation.
+            if !self.documents.values().any(|open| open.entry == main) {
+                DocumentFile::open(path)?;
+            }
+            (project.root.clone(), path.to_owned())
+        } else {
+            if main.is_some() {
+                return Err(Failure::stale());
+            }
+            let path = self.checked_file(workspace)?.file.path();
+            (
+                path.parent().ok_or_else(Failure::stale)?.to_owned(),
+                path.to_owned(),
+            )
+        };
+        let id = self.allocate()?;
+        self.builds.begin(id, root, path, trust)
     }
 }
 

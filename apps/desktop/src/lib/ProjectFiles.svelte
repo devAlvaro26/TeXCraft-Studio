@@ -5,10 +5,11 @@
   interface Props {
     project: Project
     active: number | null
+    building: boolean
     open: (entry: number, main?: boolean) => void
   }
 
-  let { project, active, open }: Props = $props()
+  let { project, active, building, open }: Props = $props()
   interface FolderNode {
     folders: Map<string, FolderNode>
     files: { name: string, entry: number }[]
@@ -58,7 +59,7 @@
 
 <div class="main-picker">
   <label for="main-file">Main document</label>
-  <select id="main-file" value={String(project.main ?? '')} disabled={!mains.length}
+  <select id="main-file" value={String(project.main ?? '')} disabled={building || !mains.length}
     title={project.main === null ? 'Choose the main document' : project.files[project.main].path} onchange={chooseMain}>
     <option value="" disabled>{mains.length ? 'Choose a file…' : 'No .tex or .ltx files'}</option>
     {#each mains as entry}

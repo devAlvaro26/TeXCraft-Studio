@@ -1,0 +1,336 @@
+mod process;
+#[cfg(test)]
+mod tests;
+
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tempfile::TempDir;
+use texcraft_core::{Distribution, Engine, file_diagnostics, latexmk_options};
+
+use crate::session::Failure;
+use process::Supervisor;
+
+#[derive(Debug)]
+enum BuildError {
+    Canceled,
+    Setup(&'static str),
+    Failed(String),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    build_id: u32,
+    phase: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    status: &'static str,
+    message: String,
+    log: String,
+    pdf_id: Option<u32>,
+}
+
+pub struct Output {
+    id: u32,
+    _directory: TempDir,
+    pub pdf: PathBuf,
+}
+
+impl Output {
+    pub fn export(&self, destination: &Path) -> Result<(), Failure> {
+        if !destination
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            return Err(Failure::new("export", "Choose a filename ending in .pdf."));
+        }
+        let parent = destination.parent().ok_or_else(Failure::stale)?;
+        let copy = || -> io::Result<()> {
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            io::copy(&mut File::open(&self.pdf)?, &mut file)?;
+            file.as_file().sync_all()?;
+            file.persist_noclobber(destination)?;
+            Ok(())
+        };
+        copy().map_err(|e| {
+            Failure::new(
+                "export",
+                format!(
+                    "Could not export the PDF. Choose a new filename in a writable folder. {e}"
+                ),
+            )
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Builds {
+    running: Option<(u32, Arc<AtomicBool>)>,
+    last_pdf: Option<Arc<Output>>,
+    last_failure: Option<TempDir>,
+    trusted: bool,
+}
+
+impl Builds {
+    pub fn shutdown(&mut self) {
+        if let Some((_, flag)) = &self.running {
+            flag.store(true, Ordering::Release);
+        }
+        self.reset(false);
+    }
+
+    pub fn idle(&self) -> Result<(), Failure> {
+        if self.running.is_some() {
+            return Err(Failure::new("busy", "Cancel the current build first."));
+        }
+        Ok(())
+    }
+
+    pub fn reset(&mut self, keep_trust: bool) {
+        self.trusted &= keep_trust;
+        self.last_pdf = None;
+        self.last_failure = None;
+    }
+
+    pub fn begin(
+        &mut self,
+        id: u32,
+        root: PathBuf,
+        main: PathBuf,
+        trust: bool,
+    ) -> Result<Job, Failure> {
+        self.idle()?;
+        if !self.trusted && !trust {
+            return Err(Failure::new(
+                "trust",
+                "Confirm that you trust this project before compiling.",
+            ));
+        }
+        validate_main(&main)?;
+        let canceled = Arc::new(AtomicBool::new(false));
+        self.running = Some((id, canceled.clone()));
+        self.trusted = true;
+        Ok(Job {
+            id,
+            root,
+            main,
+            canceled,
+        })
+    }
+
+    pub fn cancel(&self, id: u32) -> Result<(), Failure> {
+        let (_, flag) = self
+            .running
+            .as_ref()
+            .filter(|(current, _)| *current == id)
+            .ok_or_else(Failure::stale)?;
+        flag.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn finish(&mut self, id: u32, attempt: Attempt) -> Result<Report, Failure> {
+        let (_, flag) = self
+            .running
+            .take_if(|(current, _)| *current == id)
+            .ok_or_else(Failure::stale)?;
+        let Attempt {
+            directory,
+            result,
+            log,
+        } = attempt;
+        let result = if flag.load(Ordering::Acquire) {
+            Err(BuildError::Canceled)
+        } else {
+            result
+        };
+        self.last_failure = None;
+        let (status, message) = match result {
+            Ok(pdf) => {
+                let output = Output {
+                    id,
+                    _directory: directory.ok_or_else(Failure::stale)?,
+                    pdf,
+                };
+                self.last_pdf = Some(Arc::new(output));
+                ("success", "PDF ready".into())
+            }
+            Err(error) => {
+                self.last_failure = directory;
+                match error {
+                    BuildError::Canceled => ("canceled", "Build canceled".into()),
+                    BuildError::Setup(hint) => ("setup", hint.into()),
+                    BuildError::Failed(message) => ("failed", message),
+                }
+            }
+        };
+        Ok(Report {
+            status,
+            message,
+            log,
+            pdf_id: self.last_pdf.as_ref().map(|p| p.id),
+        })
+    }
+
+    pub fn output(&self, id: u32) -> Result<Arc<Output>, Failure> {
+        self.last_pdf
+            .as_ref()
+            .filter(|out| out.id == id)
+            .cloned()
+            .ok_or_else(Failure::stale)
+    }
+}
+
+pub struct Job {
+    pub id: u32,
+    root: PathBuf,
+    main: PathBuf,
+    canceled: Arc<AtomicBool>,
+}
+
+pub struct Attempt {
+    directory: Option<TempDir>,
+    result: Result<PathBuf, BuildError>,
+    log: String,
+}
+
+fn validate_main(path: &Path) -> Result<(), Failure> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "tex" | "ltx")
+        || name.starts_with('-')
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " ._-()".contains(c))
+    {
+        return Err(Failure::new(
+            "main",
+            "Choose a .tex or .ltx main file with letters, numbers, spaces, periods, underscores, parentheses, or hyphens. Avoid a leading hyphen.",
+        ));
+    }
+    Ok(())
+}
+
+fn read_tail(path: &Path) -> io::Result<String> {
+    const LIMIT: u64 = 48 * 1024;
+    let mut file = File::open(path)?;
+    let offset = file.metadata()?.len().saturating_sub(LIMIT);
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT).read_to_end(&mut bytes)?;
+    let prefix = if offset > 0 {
+        "[Earlier output omitted]\n"
+    } else {
+        ""
+    };
+    Ok(format!("{prefix}{}", String::from_utf8_lossy(&bytes)))
+}
+
+impl Job {
+    pub fn run(&self, progress: impl Fn(Progress)) -> Attempt {
+        let notify = |phase| {
+            progress(Progress {
+                build_id: self.id,
+                phase,
+            })
+        };
+        notify("checking");
+        let directory = match tempfile::Builder::new().prefix("texcraft-").tempdir() {
+            Ok(dir) => dir,
+            Err(error) => {
+                return Attempt {
+                    directory: None,
+                    result: Err(error.into()),
+                    log: String::new(),
+                };
+            }
+        };
+        let out = directory.path();
+        let mut supervisor = Supervisor {
+            canceled: &self.canceled,
+            deadline: Instant::now() + Duration::from_secs(180),
+            directory: out,
+            search: std::env::var_os("PATH").unwrap_or_default(),
+        };
+        let result = supervisor.check_tools(&self.root).and_then(|tool| {
+            notify("compiling");
+            self.compile(&supervisor, &tool)
+        });
+        let log = [
+            "console.txt",
+            "engine.txt",
+            "perl.txt",
+            "format.txt",
+            "latexmk.txt",
+        ]
+        .iter()
+        .filter_map(|file| read_tail(&out.join(file)).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
+        Attempt {
+            directory: Some(directory),
+            result,
+            log,
+        }
+    }
+
+    fn compile(&self, supervisor: &Supervisor, latexmk: &Path) -> Result<PathBuf, BuildError> {
+        let out = supervisor.directory;
+        let name = self
+            .main
+            .file_name()
+            .ok_or(BuildError::Setup("Choose the main document."))?;
+        let cwd = self
+            .main
+            .parent()
+            .ok_or(BuildError::Setup("Choose a project folder."))?;
+        let mut command = Command::new(latexmk);
+        command
+            .args(latexmk_options(Distribution::MiKTeX, Engine::PdfLaTeX))
+            .arg(format!(
+                "-outdir={}",
+                out.display().to_string().replace('\\', "/")
+            ))
+            .arg(name);
+        let status = supervisor.run(command, cwd, &out.join("console.txt"))?;
+        let pdf = out.join(name).with_extension("pdf");
+        if !status.success() {
+            let log = read_tail(&pdf.with_extension("log")).unwrap_or_default();
+            let reason = file_diagnostics(&log)
+                .first()
+                .map(|error| format!("{} · line {} · {}", error.file, error.line, error.message))
+                .unwrap_or_else(|| "Build failed. Check the build log for details.".into());
+            return Err(BuildError::Failed(reason));
+        }
+        let mut header = [0; 5];
+        if !fs::symlink_metadata(&pdf).is_ok_and(|meta| meta.is_file())
+            || File::open(&pdf)
+                .and_then(|mut file| file.read_exact(&mut header))
+                .is_err()
+            || &header != b"%PDF-"
+        {
+            return Err(BuildError::Failed(
+                "The build produced no valid PDF. Check the build log.".into(),
+            ));
+        }
+        Ok(pdf)
+    }
+}

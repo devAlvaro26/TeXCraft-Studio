@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { AlertTriangle, ArrowRight, BookOpen, FileText, Folder, FolderOpen, Keyboard, Moon, Save, Sun, X } from '@lucide/svelte'
+  import { AlertTriangle, ArrowRight, BookOpen, FileText, Folder, FolderOpen, Keyboard, Moon, Play, Save, ShieldCheck, Square, Sun, X } from '@lucide/svelte'
   import Editor from './lib/Editor.svelte'
   import { desktop, asFailure, type Failure, type Project } from './lib/desktop'
   import { DocumentTab } from './lib/tab.svelte'
+  import { Build } from './lib/build.svelte'
+  import BuildPanel from './lib/BuildPanel.svelte'
   import mark from './mark.svg'
   import illustration from './workspace.svg'
 
@@ -23,6 +25,11 @@
   const affectedNames = $derived(affected.map(({ file }) =>
     project && file.entry !== null ? project.files[file.entry].path : file.name))
   const workspace = $derived.by(() => project?.id ?? active?.file.id ?? null)
+  const build = new Build()
+  let trustDialog: HTMLDialogElement
+  const target = $derived.by(() => project
+    ? project.main === null ? '' : project.files[project.main].path
+    : active && /\.(tex|ltx)$/i.test(active.file.name) ? active.file.name : '')
   let dark = $state(localStorage.getItem('theme') === 'dark')
   let confirmation: HTMLDialogElement
   let shortcuts: HTMLDialogElement
@@ -31,12 +38,22 @@
   const keys = [
     ['Open folder', 'Ctrl+Shift+O'], ['Open file', 'Ctrl+O'],
     ['Switch tabs', 'Ctrl+Page Up / Down'], ['Save all', 'Ctrl+Shift+S'],
+    ['Compile', 'Ctrl+Enter'],
     ['Save', 'Ctrl+S'], ['Close document', 'Ctrl+W'],
     ['Undo', 'Ctrl+Z'], ['Redo', 'Ctrl+Y'], ['Find and replace', 'Ctrl+F'],
     ['Switch focus', 'F6'], ['Keyboard shortcuts', 'F1'],
   ]
 
   onMount(() => {
+    // CodeMirror also binds Ctrl+Enter. Handle Compile before its keymap.
+    function compileKey(event: KeyboardEvent) {
+      if (!event.ctrlKey || event.key !== 'Enter' || event.isComposing || !workspace) return
+      if (confirmation.open || shortcuts.open || trustDialog.open) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) compile()
+    }
+    window.addEventListener('keydown', compileKey, true)
     let disposed = false
     const listening = desktop.onQuit(() => request('quit')).then(stop => {
       if (disposed) stop()
@@ -44,6 +61,7 @@
       return stop
     }).catch(reason => { failure = asFailure(reason) })
     return () => {
+      window.removeEventListener('keydown', compileKey, true)
       disposed = true
       void listening.then(stop => stop?.())
     }
@@ -55,6 +73,52 @@
   }
 
 
+  function compile(confirmed = false) {
+    if (!workspace || switching || saving || build.busy) return
+    if (!target) {
+      failure = { code: 'main', message: project ? 'Choose the main document in the sidebar first.' : 'Open a .tex or .ltx document to compile.' }
+      return
+    }
+    if (!build.trusted && !confirmed) {
+      trustDialog.showModal()
+      return
+    }
+    failure = null
+    active?.focus()
+    build.start({
+      workspace, main: project?.main ?? null, confirmed,
+      async prepare() {
+        const saved = !unsaved.length || await save(unsaved)
+        if (!saved || unsaved.length) {
+          if (!active?.error) failure = { code: 'changed', message: 'A file changed during save. Compile again to include your edits.' }
+          return null
+        }
+        return tabs.map(tab => [tab.file.id, tab.file.revision])
+      },
+      failed(reason) {
+        const tab = tabs.find(item => item.file.id === reason.documentId)
+        if (tab) {
+          tab.error = reason
+          void select(tab)
+        } else failure = reason
+      },
+    })
+  }
+
+  async function exportPdf(id: number) {
+    if (switching || saving || build.busy) return
+    switching = true
+    failure = null
+    try {
+      await desktop.exportPdf(id)
+    } catch (reason) {
+      failure = asFailure(reason)
+    } finally {
+      switching = false
+      await restoreFocus()
+    }
+  }
+
   async function select(tab: DocumentTab, focus = true) {
     failure = null
     active = tab
@@ -63,18 +127,21 @@
   }
 
   async function openEntry(entry: number, main = false) {
-    if (!project || switching || saving) return
+    if (!project || switching || saving || (main && build.busy)) return
     const folder = project
     switching = true
     failure = null
     try {
       let tab = tabs.find(item => item.file.entry === entry)
       if (!tab) {
-        tab = new DocumentTab(await desktop.openEntry(folder.id, entry))
+        tab = new DocumentTab(await desktop.openEntry(folder.id, entry), build.edited)
         tabs = [...tabs, tab]
       }
       active = tab
-      if (main) folder.main = await desktop.setMain(folder.id, tab.file.id)
+      if (main && folder.main !== entry) {
+        folder.main = await desktop.setMain(folder.id, tab.file.id)
+        build.reset(true)
+      }
     } catch (reason) {
       failure = asFailure(reason)
     } finally {
@@ -126,6 +193,10 @@
 
   function request(action: Action) {
     if (switching || confirmation.open) return
+    if (trustDialog.open) {
+      trustDialog.close()
+      return
+    }
     if (shortcuts.open) {
       shortcuts.close()
       return
@@ -156,26 +227,32 @@
     switching = true
     failure = null
     try {
+      if (action !== 'close' || !project) await build.stop()
       if (targets.length && !(await save(targets))) return
       if (action === 'quit') {
         await desktop.quit()
       } else if (action === 'closeProject' && project) {
         await desktop.closeProject(project.id)
+        build.reset()
         project = null
         active = null
         tabs = []
       } else if (action === 'close' && active) {
         await desktop.close(active.file.id)
+        if (!project) build.reset()
         const index = tabs.indexOf(active)
         tabs = tabs.filter(tab => tab !== active)
         active = tabs[index] ?? tabs.at(-1) ?? null
       } else if (action === 'reload' && active) {
-        const next = new DocumentTab(await desktop.reload(active.file.id))
+        const next = new DocumentTab(await desktop.reload(active.file.id), build.edited)
+        if (project) build.edited()
+        else build.reset()
         tabs = tabs.map(tab => tab === active ? next : tab)
         active = next
       } else if (action === 'folder') {
         const folder = await desktop.folder(workspace)
         if (!folder) return
+        build.reset()
         project = { ...folder, main: null }
         tabs = []
         active = null
@@ -184,7 +261,8 @@
         // Keep the entire workspace intact until the replacement has been validated.
         if (!next) return
         project = null
-        active = new DocumentTab(next)
+        build.reset()
+        active = new DocumentTab(next, build.edited)
         tabs = [active]
       }
     } catch (reason) {
@@ -203,7 +281,7 @@
       event.preventDefault()
       return
     }
-    if (!ready || switching || confirmation.open || shortcuts.open) return
+    if (!ready || switching || confirmation.open || shortcuts.open || trustDialog.open) return
     if (key === 'f1') shortcuts.showModal()
     else if (key === 'f6' && editor) editor.cycleFocus()
     else if (mod && !event.shiftKey && key === 'f' && active) active.find()
@@ -242,8 +320,15 @@
       <button class="button quiet" disabled={saving || switching} aria-label="Open file" title="Open file (Ctrl+O)" onclick={() => request('open')}>
         <FileText size={17} /><span>Open file</span>
       </button>
-      <button class="button primary" disabled={!active?.dirty || saving || switching} aria-label="Save" title="Save (Ctrl+S)"
+      <button class="button quiet" disabled={!active?.dirty || saving || switching} aria-label="Save" title="Save (Ctrl+S)"
         onclick={() => { if (active) { active.focus(); void save([active]) } }}><Save size={16} /><span>Save</span></button>
+      {#if build.busy}
+        <button class="button danger compile" disabled={build.phase === 'canceling'} aria-label="Cancel build"
+          title="Cancel build" onclick={() => { active?.focus(); void build.stop() }}><Square size={14} />Cancel</button>
+      {:else}
+        <button class="button primary compile" disabled={saving || switching} aria-label="Compile" title="Compile (Ctrl+Enter)"
+          onclick={() => compile()}><Play size={16} />Compile</button>
+      {/if}
       <span class="divider"></span>
     {/if}
     <button class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (F1)" onclick={() => shortcuts.showModal()}>
@@ -268,7 +353,7 @@
   <main inert={switching}>
     {#if active || project}
       {#key project?.id}
-        <Editor bind:this={editor} {tabs} {active} {project} open={openEntry} {select} close={() => request('close')} />
+        <Editor bind:this={editor} {tabs} {active} {project} building={build.busy} open={openEntry} {select} close={() => request('close')} />
       {/key}
     {:else}
       <section class="welcome" aria-labelledby="welcome-title">
@@ -292,6 +377,20 @@
       </section>
     {/if}
   </main>
+
+  <BuildPanel {build} {target} {exportPdf} retry={() => compile()} />
+
+  <dialog bind:this={trustDialog} aria-labelledby="trust-title" aria-describedby="trust-message">
+    <div class="dialog-icon"><ShieldCheck size={21}/></div>
+    <h1 id="trust-title">Trust and compile this {project ? 'project' : 'document'}?</h1>
+    <p id="trust-message">TexCraft Studio will save modified files and run local LaTeX tools on <strong>{target}</strong>.
+      These tools can read and write files on your computer. Only continue if you trust the source and its included files.</p>
+    <p>This choice lasts until you close or replace the {project ? 'project' : 'document'}.</p>
+    <div class="actions">
+      <button class="button secondary" onclick={() => trustDialog.close()}>Cancel</button>
+      <button class="button primary" onclick={() => { trustDialog.close(); compile(true) }}>Trust and compile</button>
+    </div>
+  </dialog>
 
   <dialog bind:this={confirmation} oncancel={() => pending = null} aria-labelledby="confirm-title" aria-describedby="confirm-message">
     <div class="dialog-icon"><FileText size={21}/></div>

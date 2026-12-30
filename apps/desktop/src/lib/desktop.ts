@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 export interface OpenedDocument {
@@ -22,6 +22,19 @@ export interface Project {
 export interface Failure {
   code: string
   message: string
+  documentId?: number
+}
+
+export interface BuildReport {
+  status: 'success' | 'failed' | 'setup' | 'canceled'
+  message: string
+  log: string
+  pdfId: number | null
+}
+
+interface Progress {
+  buildId: number
+  phase: 'checking' | 'compiling'
 }
 
 export function asFailure(error: unknown): Failure {
@@ -29,6 +42,7 @@ export function asFailure(error: unknown): Failure {
     return {
       code: 'code' in error ? String(error.code) : 'desktop',
       message: String(error.message),
+      documentId: 'documentId' in error ? Number(error.documentId) : undefined,
     }
   }
   return { code: 'desktop', message: String(error) }
@@ -37,6 +51,11 @@ export function asFailure(error: unknown): Failure {
 // Paths returned to the frontend are display text only. All commands refer
 // to the document selected by the native host, never to a user-supplied path.
 export const desktop = {
+  build: (workspace: number, main: number | null, revisions: [number, number][], trust: boolean,
+    notify: (progress: Progress) => void) =>
+    invoke<BuildReport>('start_build', { workspace, main, revisions, trust, progress: new Channel<Progress>(notify) }),
+  cancelBuild: (buildId: number) => invoke<void>('cancel_build', { buildId }),
+  exportPdf: (pdfId: number) => invoke<boolean>('export_pdf', { pdfId }),
   folder: (current: number | null) => invoke<Omit<Project, 'main'> | null>('open_project', { current }),
   openEntry: (projectId: number, entry: number) =>
     invoke<OpenedDocument>('open_project_file', { projectId, entry }),

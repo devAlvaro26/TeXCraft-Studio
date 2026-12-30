@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod build;
 mod project;
 mod session;
 
@@ -149,11 +150,85 @@ async fn close_document(state: State<'_, Workspace>, id: u32) -> Result<(), Fail
     run_io(&state, move |session| session.close(id)).await
 }
 
+#[tauri::command]
+async fn start_build(
+    state: State<'_, Workspace>,
+    workspace: u32,
+    main: Option<u32>,
+    revisions: Vec<(u32, u64)>,
+    trust: bool,
+    progress: tauri::ipc::Channel<build::Progress>,
+) -> Result<build::Report, Failure> {
+    let job = run_io(&state, move |session| {
+        session.start_build(workspace, main, &revisions, trust)
+    })
+    .await?;
+    let shared = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        // The editor can still read and save documents while the tools run.
+        let attempt = job.run(|event| {
+            let _ = progress.send(event);
+        });
+        let mut session = shared.lock().map_err(|_| Failure::stale())?;
+        session.builds.finish(job.id, attempt)
+    })
+    .await
+    .map_err(|_| Failure::new("worker", "The build worker was interrupted."))?
+}
+
+#[tauri::command]
+async fn cancel_build(state: State<'_, Workspace>, build_id: u32) -> Result<(), Failure> {
+    state
+        .lock()
+        .map_err(|_| Failure::stale())?
+        .builds
+        .cancel(build_id)
+}
+
+#[tauri::command]
+async fn export_pdf(
+    window: WebviewWindow,
+    state: State<'_, Workspace>,
+    pdf_id: u32,
+) -> Result<bool, Failure> {
+    let output = run_io(&state, move |session| session.builds.output(pdf_id)).await?;
+    let name = output.pdf.file_name().unwrap_or_default().to_string_lossy();
+    let selection = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Export PDF to a new file")
+        .set_file_name(name.as_ref())
+        .add_filter("PDF documents", &["pdf"])
+        .blocking_save_file();
+    let Some(selection) = selection else {
+        return Ok(false);
+    };
+    let destination = selection
+        .into_path()
+        .map_err(|_| Failure::new("path", "Choose a local file."))?;
+    run_io(&state, move |session| {
+        session.builds.output(pdf_id)?.export(&destination)?;
+        Ok(true)
+    })
+    .await
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Workspace::default())
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && let Ok(mut session) = window.state::<Workspace>().lock()
+            {
+                session.builds.shutdown();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            start_build,
+            cancel_build,
+            export_pdf,
             open_document,
             open_project,
             open_project_file,

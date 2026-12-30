@@ -301,3 +301,51 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
   .toolbar { padding-block: 5px; min-height: 47px }
   .example { margin-top: 8px }
 }
+.toolbar .quiet { padding-inline: 10px }
+.compile { min-width: 108px }
+.build-panel { flex: none; max-height: 36vh; overflow: auto; border-top: 1px solid var(--line); background: var(--sidebar); font-size: 13px }
+.build-summary, .build-result { display: flex; align-items: center; gap: 8px }
+.build-summary { padding: 5px 16px; flex-wrap: wrap }
+.build-result { flex: 1 1 200px; color: var(--accent); min-height: 32px; font-weight: 600 }
+.build-result span { overflow-wrap: anywhere; user-select: text }
+.build-summary button { padding: 4px 8px; color: var(--accent); font-weight: 600 }
+.problem .build-summary { background: var(--error-bg) }
+.problem .build-result { color: var(--danger) }
+.build-panel textarea {
+  display: block;
+  width: 100%;
+  height: 23vh;
+  resize: none;
+  overflow-wrap: anywhere;
+  font: 13px/1.6 var(--mono);
+  color: var(--ink);
+  background: var(--bg);
+  padding: 12px 20px;
+  border: none;
+  border-top: 1px solid var(--line);
+  outline-offset: -3px;
+}
+.build-result progress {
+  appearance: none;
+  background: none;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 900ms linear infinite;
+}
+.build-result progress::-webkit-progress-bar { display: none }
+@keyframes spin { to { transform: rotate(1turn) } }
+@media (prefers-reduced-motion: reduce) { .build-result progress { animation: none } }
+@media (max-width: 980px) { .toolbar .button span { display: none } }
+@media (max-width: 680px) { .brand span { display: none } }
+@media (max-width: 480px) {
+  .toolbar { gap: 2px; padding-inline: 5px }
+  .toolbar .button { padding-inline: 6px }
+  .compile { min-width: 0 }
+  .project-name { min-width: 32px }
+  .project-name span { display: none }
+  .build-summary { padding-inline: 8px; gap: 2px }
+}

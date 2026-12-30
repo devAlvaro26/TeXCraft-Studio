@@ -23,7 +23,7 @@ export class DocumentTab {
   private timer?: ReturnType<typeof setTimeout>
   private wrapping = new Compartment()
 
-  constructor(file: OpenedDocument) {
+  constructor(file: OpenedDocument, private edited: () => void) {
     this.file = file
   }
 
@@ -37,6 +37,7 @@ export class DocumentTab {
       this.canUndo = undoDepth(state) > 0
       this.canRedo = redoDepth(state) > 0
       if (changed) {
+        this.edited()
         this.dirty = !state.doc.eq(this.saved)
         clearTimeout(this.timer)
         this.timer = setTimeout(() => { this.entries = outline(state.doc) }, 200)
