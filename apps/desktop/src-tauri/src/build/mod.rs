@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tempfile::TempDir;
 use texcraft_core::{
-    Distribution, Engine, FileDiagnostic, file_diagnostics, latexmk_options, undefined_citation,
+    Distribution, Engine, FileDiagnostic, file_diagnostics, latexmk_options,
+    rejected_index_entries, undefined_citation,
 };
 
 use crate::project::{Project, is_link};
@@ -48,8 +49,16 @@ pub struct Report {
     message: String,
     log: String,
     pdf_id: Option<u32>,
-    unresolved_citation: Option<String>,
     diagnostics: Vec<Diagnostic>,
+    #[serde(flatten)]
+    warnings: BuildWarnings,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BuildWarnings {
+    unresolved_citation: Option<String>,
+    rejected_index_entries: u32,
 }
 
 pub struct Output {
@@ -227,10 +236,10 @@ impl Builds {
         };
         self.last_failure = None;
         let mut diagnostics = Vec::new();
-        let mut unresolved_citation = None;
+        let mut warnings = BuildWarnings::default();
         let (status, message) = match result {
             Ok(compiled) => {
-                unresolved_citation = compiled.unresolved_citation;
+                warnings = compiled.warnings;
                 let output = Output {
                     id,
                     root: job.root.clone(),
@@ -263,7 +272,7 @@ impl Builds {
             message,
             log,
             diagnostics,
-            unresolved_citation,
+            warnings,
             pdf_id: self.last_pdf.as_ref().map(|p| p.id),
         })
     }
@@ -292,7 +301,7 @@ pub struct Attempt {
 
 struct Compiled {
     pdf: PathBuf,
-    unresolved_citation: Option<String>,
+    warnings: BuildWarnings,
 }
 
 fn validate_main(path: &Path) -> Result<(), Failure> {
@@ -364,7 +373,7 @@ impl Job {
             notify("compiling");
             self.compile(&supervisor, &tool)
         });
-        let log = [
+        let mut log = [
             "console.txt",
             "engine.txt",
             "perl.txt",
@@ -375,6 +384,24 @@ impl Job {
         .filter_map(|file| read_tail(&out.join(file)).ok())
         .collect::<Vec<_>>()
         .join("\n");
+        // Only use the main job's transcript in this attempt's fresh output directory.
+        let index = self
+            .main
+            .file_name()
+            .map(|name| out.join(name).with_extension("ilg"))
+            .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !is_link(&m)))
+            .and_then(|path| read_tail(&path).ok());
+        if let Some(transcript) = &index {
+            log.push_str("\nMakeIndex transcript\n");
+            log.push_str(transcript);
+        }
+        let result = result.map(|pdf| Compiled {
+            warnings: BuildWarnings {
+                unresolved_citation: first_unresolved_citation(&pdf.with_extension("log")),
+                rejected_index_entries: index.as_deref().map_or(0, rejected_index_entries),
+            },
+            pdf,
+        });
         Attempt {
             directory: Some(directory),
             result,
@@ -382,7 +409,7 @@ impl Job {
         }
     }
 
-    fn compile(&self, supervisor: &Supervisor, latexmk: &Path) -> Result<Compiled, BuildError> {
+    fn compile(&self, supervisor: &Supervisor, latexmk: &Path) -> Result<PathBuf, BuildError> {
         let out = supervisor.directory;
         let name = self
             .main
@@ -422,10 +449,7 @@ impl Job {
                 "The build produced no valid PDF. Check the build log.".into(),
             ));
         }
-        Ok(Compiled {
-            unresolved_citation: first_unresolved_citation(&pdf.with_extension("log")),
-            pdf,
-        })
+        Ok(pdf)
     }
 }
 

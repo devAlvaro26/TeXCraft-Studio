@@ -28,7 +28,15 @@ The host accepts main filenames ending in `.tex` or `.ltx` that contain letters,
 | BibTeX or Biber | Process the project's bibliography |
 | [SyncTeX](https://manpages.debian.org/testing/texlive-binaries/synctex.1.en.html) | Map source locations to PDF positions and back |
 
-All four core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 and latexmk 4.90**. Rust tests also cover argument selection for TeX Live. Running the full test matrix on an actual TeX Live installation is still pending.
+All five core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 and latexmk 4.90**. Rust tests also cover argument selection for TeX Live. Running the full test matrix on an actual TeX Live installation is still pending.
+
+## Figures and indexes
+
+The [illustrated report](../crates/texcraft-core/tests/fixtures/illustrated) uses `graphicx`, `makeidx`, and the local `makeindex` executable. Select `main.tex`. Its `\include{chapters/signal}` loads a chapter that references `figures/wave.png` relative to the main document. The PNG stays on disk and does not appear in the source list.
+
+Use `\makeindex` in the preamble, `\index{term}` at each occurrence, and `\printindex` where the index belongs. In the tested desktop build, latexmk created the chapter's auxiliary directory, ran MakeIndex 2.18 on `main.idx`, and repeated LaTeX until the page numbers settled. The PDF, SyncTeX map, chapter auxiliary file, and index files stayed in the job's temporary directory.
+
+MakeIndex can omit entries and still exit successfully. The build summary shows the number of rejected entries when the last 48 KiB of the main `.ilg` transcript contain a recognizable input summary. Open **Build log** to inspect the transcript. Its line numbers refer to the generated `.idx` file, so they cannot identify a line in a chapter. The app does not check custom index names, other index processors, or every possible warning.
 
 ## Bibliographies
 
@@ -54,7 +62,7 @@ For reference completion and definition jumps, put the [TexLab executable](https
 Check which programs PowerShell resolves. The latexmk executable can be present but fail to start if its [script interpreter is missing](https://miktex.org/kb/fix-script-engine-not-found).
 
 ```powershell
-Get-Command pdflatex, latexmk, synctex, perl, bibtex, biber, pdftotext, texlab -ErrorAction SilentlyContinue
+Get-Command pdflatex, latexmk, synctex, perl, bibtex, biber, makeindex, pdftotext, pdfimages, texlab -ErrorAction SilentlyContinue
 pdflatex --version
 latexmk -norc -v
 ```
@@ -81,7 +89,9 @@ try {
 }
 ```
 
-The full run requires the bibliography tools above, SyncTeX, TexLab, and `pdftotext` on PATH. Only the core citation tests use `pdftotext` to check the text of the compiled PDF. Append `--skip texlab_completes` to the desktop test command when testing just the TeX tools. To skip a missing bibliography backend, append `--skip biber` or `--skip bibtex` to both test commands. The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
+The full run requires the bibliography and index tools above, SyncTeX, and TexLab. The core tests also use `pdftotext` to check rendered references and `pdfimages -list` to verify the embedded plot. These PDF inspection tools are test dependencies only. The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
+
+Append `--skip texlab_completes` to the desktop command if TexLab is unavailable. To skip a missing bibliography backend, append `--skip biber` or `--skip bibtex` to both test commands. Use `--skip illustrated` if the illustration or index prerequisites are missing.
 
 The default engine is `pdflatex`. To test another engine in the core fixtures, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default. The desktop test always uses MiKTeX and pdfLaTeX.
 
@@ -92,6 +102,7 @@ The default engine is `pdflatex`. To test another engine in the core fixtures, s
 Each [core test](../crates/texcraft-core/tests/latexmk.rs) copies only its fixture files to a new directory with a long name and spaces under `target/texcraft-tests/`. The results remain there for inspection.
 
 - **`references`** includes another file and contains a forward reference. The test checks the PDF header, the label in the auxiliary file, the absence of unresolved reference warnings in the final log, and the compressed SyncTeX map.
+- **`illustrated`** checks Figure 1.1 on page 2, the embedded 960 × 400 plot, and the page numbers in the generated index on page 3. The desktop test uses a path with spaces and accented characters. It checks a rejected entry, a repair, a missing image, and preservation of existing PDF, index, and chapter auxiliary files.
 - **`citations`** runs each main document separately. The tests check the generated bibliography, auxiliary citation record, final log, and SyncTeX map. They extract the text of the PDF and look for “paper [1].”, Menabrea, and 1843. The desktop tests also remove the matching key, verify the warning, and repair the database while keeping generated files outside the source folder.
 - **`error`** includes an undefined command. The test expects a failure exit code and checks that the log identifies the actual file `parts/broken.tex`, line 2, and the expected message. Comparing the complete path catches truncated paths that still end in the right filename.
 
@@ -126,4 +137,4 @@ The preview uses the last successful job's PDF. A failed or canceled job never r
 
 ## Remaining test coverage
 
-Cover a project with `\include`, images, a generated index, and accented paths. Test missing fonts and packages, engine-specific fonts, incremental builds, and TeX Live. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.
+Test missing fonts and packages, engine-specific fonts, incremental builds, and TeX Live. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.

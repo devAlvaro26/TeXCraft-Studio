@@ -52,6 +52,15 @@ Progress uses a labeled indeterminate indicator and a status message. The log op
 
 ![The BibTeX editor lists the key “other” while the build summary identifies the missing key “menabrea1843”](citations.png)
 
+#### Illustrated report check
+
+1. Open a copy of the [illustrated report](../crates/texcraft-core/tests/fixtures/illustrated). Select `main.tex` and open `chapters/signal.tex`. Change `\index{amplitude}` on line 2 to `\index{signal!wave!amplitude!unit}`. Compile and confirm the trusted copy.
+2. Verify that the summary reports one rejected entry and **Export PDF** is available. Open **Build log** and look for the MakeIndex input error. Check that the preview shows Figure 1.1 on page 2 and that only “sampling” appears in the index on page 3.
+3. Restore `\index{amplitude}` and compile. The warning should clear. Check the index for “amplitude, 2” and “sampling, 1, 2”. The first page should refer to Figure 1.1 on page 2.
+4. Change `wave.png` to `absent.png` on line 7 and compile. The previous PDF should remain available. Activate the error and verify that the editor selects line 7. Restore the image path, compile, and check that the source folder still contains only the original files.
+
+![An included chapter and its sampled sine wave in the Windows PDF preview](illustrated.png)
+
 #### Preview check
 
 1. Use the disposable reference project from the [build check](#build-check). Compile from `parts/data.tex` and look for the edited formula and the reference to Section 1 in the preview. Check that the editor keeps focus. Press `F6` to focus the preview, zoom in, and scroll horizontally and vertically.
@@ -102,6 +111,8 @@ Type a page number and press `Enter`, use the arrows, or scroll through the docu
 
 **Show in PDF** uses the source line at the cursor. The green ring shows the point reported by SyncTeX. Hold `Ctrl` and click anywhere on a rendered page to go back to the corresponding source. Keyboard users can focus the preview with `F6`, scroll, and press `Ctrl+J`. If a highlighted point is visible on the current page, it takes precedence over the center of the viewport. Missing maps, failed builds, and subsequent edits leave the PDF readable.
 
+SyncTeX positions can be approximate near floating figures. In the illustrated report, SyncTeX 1.5 mapped line 2 to the paragraph on page 2, then mapped that point back to the image on line 7. The standalone utility returned the same result.
+
 **Label tools** uses the local TexLab executable. Before the first build, the dialog explains what TexLab can read. Choosing an action authorizes label requests for that workspace. Compiling still requires its own trust decision. A workspace already trusted for builds also allows label requests. Suggestions are available inside `\ref`, `\eqref`, `\pageref`, `\autoref`, `\cref`, `\Cref`, and `\nameref`. Accepting one edits just the label, and `Ctrl+Z` undoes that edit.
 
 ![TexLab suggests a label in an unsaved reference](labels.png)
@@ -115,6 +126,7 @@ Type a page number and press `Enter`, use the arrows, or scroll through the docu
 | Document changed | Mark the unsaved tab and indicate when the PDF shows an older revision |
 | Build running | Keep the PDF visible, offer cancellation, and preserve focus |
 | PDF ready with an unresolved citation | Name the first recognized key in the summary and keep the new PDF available |
+| MakeIndex rejected entries | Show the count and keep the current PDF available. Include the transcript in the build log |
 | Build failed with a previous PDF available | Label it “Previous PDF,” summarize errors, and offer to jump to the first one |
 | Missing tool | Name the program, explain how to set it up, and offer a retry |
 | Conflict on disk | Preserve local edits and require confirmation before reloading from disk |

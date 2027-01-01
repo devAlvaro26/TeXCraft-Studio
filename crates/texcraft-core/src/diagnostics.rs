@@ -22,6 +22,26 @@ pub fn undefined_citation(line: &str) -> Option<&str> {
     Some(key)
 }
 
+/// Read the input summary from a MakeIndex transcript. MakeIndex can
+/// produce an index and exit successfully despite rejecting some entries.
+pub fn rejected_index_entries(transcript: &str) -> u32 {
+    transcript
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let summary = line.trim_end().strip_suffix(" rejected).")?;
+            let (prefix, count) = summary.rsplit_once(" accepted, ")?;
+            let (_, accepted) = prefix.rsplit_once("done (")?;
+            accepted
+                .strip_suffix(" entries")
+                .or_else(|| accepted.strip_suffix(" entry"))?
+                .parse::<u32>()
+                .ok()?;
+            count.parse().ok()
+        })
+        .unwrap_or(0)
+}
+
 /// Extracts `file:line: message` records. Keep the raw log for unlocated
 /// warnings, nonstandard wrapping and the context following an error.
 pub fn file_diagnostics(log: &str) -> Vec<FileDiagnostic> {
@@ -77,6 +97,30 @@ fn parse_file_diagnostic(record: &str) -> Option<FileDiagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_makeindex_scan_totals_without_counting_output_warnings() {
+        let log = "!! Input index error (file = main.idx, line = 2):\r\ndone (1 entry accepted, 2 rejected).\r\nGenerating output file main.ind....done (5 lines written, 1 warning).";
+        assert_eq!(rejected_index_entries(log), 2);
+        assert_eq!(
+            rejected_index_entries(
+                "Scanning input file main.idx....done (3 entries accepted, 0 rejected)."
+            ),
+            0
+        );
+        assert_eq!(
+            rejected_index_entries("done (2 entries accepted, 1 rejected)."),
+            1
+        );
+        for incomplete in [
+            "",
+            "done (2 entries accepted, 3",
+            "7 rejected).",
+            "done (1 entry accepted, 4294967296 rejected).",
+        ] {
+            assert_eq!(rejected_index_entries(incomplete), 0);
+        }
+    }
 
     #[test]
     fn reads_classic_and_biblatex_keys_without_guessing_a_source_path() {

@@ -12,8 +12,8 @@
 | H2.2 · Complete | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
 | H3 · Complete | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
 | H4.1 · Complete | Bibliographies and citation warnings | Resolve citations with BibTeX and Biber, show an unresolved key, and refresh the preview after a bibliography edit |
-| H4.2 · Next | Illustrated documents and indexes | Build a project with an included chapter, an image, and a generated index. Verify the page references and keep generated files outside the source folder |
-| H4.3 | Build profiles and fonts | Validate TeX Live alongside MiKTeX, select the engine, and test engine-specific fonts and missing dependencies |
+| H4.2 · Complete | Illustrated documents and indexes | Build a project with an included chapter, an image, and a generated index. Verify the page references and keep generated files outside the source folder |
+| H4.3 · Next | Build profiles and fonts | Validate TeX Live alongside MiKTeX, select the engine, and test engine-specific fonts and missing dependencies |
 | H4.4 | Incremental builds | Compare cold and warm builds, invalidate changed dependencies, and preserve the previous PDF and map on failure |
 | H5 | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
 
@@ -64,6 +64,10 @@ The Chrome suite checks all four orientations, narrow layouts, and stale respons
 The [citation fixtures](../crates/texcraft-core/tests/fixtures/citations) passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on Windows using MiKTeX 26.5 and latexmk 4.90. The core tests verify the rendered citation, final log, bibliography, auxiliary records, and SyncTeX map with BibTeX and Biber.
 
 The [bibliography check](interface.md#bibliography-check) passed in the Windows release executable with WebView2 at 125% scaling and pdfLaTeX. Keyboard navigation selected the entry in the open database. Both backends produced a readable PDF with a warning for the missing key. Repairing the entry cleared the warning and restored the numeric citation without moving focus out of the editor.
+
+## H4.2 illustrated documents and indexes
+
+The [illustrated report](interface.md#illustrated-report-check) passed with MiKTeX 26.5, latexmk 4.90, and MakeIndex 2.18. The core tests confirmed the image and page references with pdfLaTeX, XeLaTeX, and LuaLaTeX. In the Windows release executable, pdfLaTeX produced a readable PDF when MakeIndex rejected an entry. Repairing the chapter restored the entry on page 3. A missing image opened line 7 and left the previous preview available. Generated files stayed outside the project. [Reverse navigation near the figure](interface.md#navigating-and-completing-references) can land on the image instead of the adjacent paragraph.
 
 ## Long-term feature coverage
 

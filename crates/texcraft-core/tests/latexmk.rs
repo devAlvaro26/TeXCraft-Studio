@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use texcraft_core::{Distribution, Engine, file_diagnostics, latexmk_options};
 
-fn compile(sample: &str, main: &str, part: &str, expect_success: bool) -> (PathBuf, String) {
+fn compile(sample: &str, main: &str, parts: &[&str], expect_success: bool) -> (PathBuf, String) {
     let program = std::env::var("TEXCRAFT_TEST_ENGINE").unwrap_or_else(|_| "pdflatex".into());
     let (engine, format_engine) = match program.as_str() {
         "pdflatex" => (Engine::PdfLaTeX, "pdftex"),
@@ -52,9 +52,11 @@ fn compile(sample: &str, main: &str, part: &str, expect_success: bool) -> (PathB
         "project with spaces and a long directory name {program} {sample} {stamp}"
     ));
     fs::create_dir(&work).unwrap();
-    fs::create_dir_all(work.join(part).parent().unwrap()).unwrap();
     fs::copy(source.join(main), work.join("main.tex")).unwrap();
-    fs::copy(source.join(part), work.join(part)).unwrap();
+    for part in parts {
+        fs::create_dir_all(work.join(part).parent().unwrap()).unwrap();
+        fs::copy(source.join(part), work.join(part)).unwrap();
+    }
 
     let result = Command::new("latexmk")
         .current_dir(&work)
@@ -78,7 +80,7 @@ fn compile(sample: &str, main: &str, part: &str, expect_success: bool) -> (PathB
 #[test]
 #[ignore = "requires latexmk, Perl and a local TeX distribution"]
 fn resolves_cross_references_and_writes_synctex() {
-    let (work, log) = compile("references", "main.tex", "parts/data.tex", true);
+    let (work, log) = compile("references", "main.tex", &["parts/data.tex"], true);
     let pdf = fs::read(work.join("main.pdf")).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(work.join("main.synctex.gz").metadata().unwrap().len() > 0);
@@ -94,7 +96,7 @@ fn resolves_cross_references_and_writes_synctex() {
 #[test]
 #[ignore = "requires latexmk, Perl and a local TeX distribution"]
 fn locates_an_error_in_an_included_file() {
-    let (work, log) = compile("error", "main.tex", "parts/broken.tex", false);
+    let (work, log) = compile("error", "main.tex", &["parts/broken.tex"], false);
     let expected = work.join("parts/broken.tex").canonicalize().unwrap();
     assert!(
         file_diagnostics(&log).iter().any(|diag| {
@@ -108,8 +110,18 @@ fn locates_an_error_in_an_included_file() {
     );
 }
 
+fn pdf_text(work: &Path) -> String {
+    let text = Command::new("pdftotext")
+        .current_dir(work)
+        .args(["main.pdf", "-"])
+        .output()
+        .expect("Install pdftotext to verify the compiled PDF");
+    assert!(text.status.success(), "{text:?}");
+    String::from_utf8_lossy(&text.stdout).into_owned()
+}
+
 fn check_citation(main: &str, entry: &str) -> String {
-    let (work, log) = compile("citations", main, "sources/library.bib", true);
+    let (work, log) = compile("citations", main, &["sources/library.bib"], true);
     let bibliography = fs::read_to_string(work.join("main.bbl")).unwrap();
     assert!(bibliography.contains(entry), "{bibliography}");
     for warning in [
@@ -122,13 +134,7 @@ fn check_citation(main: &str, entry: &str) -> String {
         assert!(!log.contains(warning), "{log}");
     }
     assert!(work.join("main.synctex.gz").metadata().unwrap().len() > 0);
-    let text = Command::new("pdftotext")
-        .current_dir(&work)
-        .args(["main.pdf", "-"])
-        .output()
-        .expect("Install pdftotext to verify the rendered citation");
-    assert!(text.status.success(), "{text:?}");
-    let text = String::from_utf8_lossy(&text.stdout);
+    let text = pdf_text(&work);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(text.contains("paper [1]."), "{text}");
     assert!(text.contains("Menabrea") && text.contains("1843"), "{text}");
@@ -147,4 +153,54 @@ fn resolves_bibtex_citation_on_the_final_pass() {
 fn resolves_biber_citation_on_the_final_pass() {
     let aux = check_citation("biber.tex", r"\entry{menabrea1843}{article}");
     assert!(aux.contains(r"\abx@aux@cite{0}{menabrea1843}"), "{aux}");
+}
+
+#[test]
+#[ignore = "requires latexmk, graphicx, makeidx, MakeIndex, pdftotext and pdfimages"]
+fn illustrated_chapter_resolves_figure_and_index_pages() {
+    let (work, log) = compile(
+        "illustrated",
+        "main.tex",
+        &["chapters/signal.tex", "figures/wave.png"],
+        true,
+    );
+    assert!(!log.contains("undefined references"), "{log}");
+    assert!(
+        !log.contains("Rerun to get cross-references right"),
+        "{log}"
+    );
+    assert!(work.join("main.synctex.gz").metadata().unwrap().len() > 0);
+
+    let text = pdf_text(&work);
+    let pages: Vec<_> = text
+        .trim_end()
+        .split('\x0c')
+        .map(|page| page.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(pages.len(), 3, "{text}");
+    assert!(pages[0].contains("Figure 1.1 on page 2"), "{text}");
+    assert!(
+        pages[1].contains("Figure 1.1: Samples of a sine wave"),
+        "{text}"
+    );
+    assert!(
+        pages[2].contains("Index amplitude, 2 sampling, 1, 2"),
+        "{text}"
+    );
+
+    // A caption can survive even if the image is replaced with a draft box.
+    let images = Command::new("pdfimages")
+        .current_dir(&work)
+        .args(["-list", "main.pdf"])
+        .output()
+        .expect("Install pdfimages to verify the embedded plot");
+    assert!(images.status.success(), "{images:?}");
+    let list = String::from_utf8_lossy(&images.stdout);
+    assert!(
+        list.lines().any(|row| matches!(
+            row.split_whitespace().collect::<Vec<_>>().as_slice(),
+            ["2", _, "image", "960", "400", ..]
+        )),
+        "{list}"
+    );
 }

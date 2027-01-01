@@ -161,7 +161,7 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 | `save_document(id, revision, text)` | Require an open document ID and its last acknowledged revision. Rust checks the disk version and returns the saved revision. |
 | `reload_document(id)` | Reopen the current path with a fresh ID after the user confirms discarding edits. |
 | `close_document(id)` | Release one file after handling pending edits. |
-| `start_build(workspace, main, revisions, trust, progress)` | Check the selected target and saved revisions. Accept explicit trust for this session. Send `{ buildId, phase }` while running, then return `{ status, message, log, pdfId, diagnostics, unresolvedCitation }`. |
+| `start_build(workspace, main, revisions, trust, progress)` | Check the selected target and saved revisions. Accept explicit trust for this session. Send `{ buildId, phase }` while running, then return `{ status, message, log, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries }`. |
 | `cancel_build(buildId)` | Signal only the matching active job. Wait for the original build request to finish before starting another. |
 | `navigate(workspace, request)` | A `forward` request takes `pdfId`, `documentId`, and `line`. A `reverse` request takes `pdfId`, `page`, `x`, and `y`. A `labels` request takes `documentId`, `action`, `line`, `character`, `buffers`, and `trust`. The response kind is `page`, `source`, or `labels`. |
 | `read_preview(pdfId)` | Check the current successful output ID, reject links and invalid headers, and read up to 64 MiB without holding the session lock. Return a binary IPC response as an `ArrayBuffer`. Larger files can still be exported. |
@@ -169,7 +169,7 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 
 Each diagnostic contains `{ file, line, message, target }`. The file is untrusted display text. A target is `{ kind: "project", entry }`, `{ kind: "standalone" }`, or `null` for an unresolved path. Only the first two enable navigation.
 
-On success, `unresolvedCitation` holds the first [recognized citation key](latex.md#bibliographies) from the final engine log or `null`. Other statuses always return `null`. The worker reads the log before publishing the result. The UI displays the key as plain text in the status summary. The warning has no source path and leaves the PDF and SyncTeX map current.
+On success, `unresolvedCitation` holds the first [recognized citation key](latex.md#bibliographies) from the final engine log or `null`. The worker also reads the [MakeIndex transcript](latex.md#figures-and-indexes) in the current output directory. It reports the rejected count as `rejectedIndexEntries`, defaulting to zero when the summary is unavailable. Failed and canceled builds clear both warning fields. The UI displays warnings as plain text and keeps the PDF and SyncTeX map current. Neither warning identifies a source location.
 
 For replacement commands, `current` is the project ID, standalone document ID, or `null` at startup. Document replies contain `id`, `entry` (null for standalone files), `name`, display `path`, normalized `text`, `lineEnding`, `hasBom`, and `revision`. The host reports failures as `{ code, message, documentId? }`. The UI uses `conflict` to offer a confirmed reload. Replacing the workspace invalidates its IDs. Reloading a single document invalidates only that document's old ID.
 

@@ -27,13 +27,21 @@ fn trust_main_and_revision_checks_precede_process_execution() {
             &job,
             Attempt {
                 directory: None,
-                result: Err(BuildError::Canceled),
+                result: Ok(Compiled {
+                    pdf: job.main.with_extension("pdf"),
+                    warnings: BuildWarnings {
+                        unresolved_citation: Some("example".into()),
+                        rejected_index_entries: 1,
+                    },
+                }),
                 log: String::new(),
             },
             None,
         )
         .unwrap();
     assert_eq!(report.status, "canceled");
+    assert_eq!(report.warnings.rejected_index_entries, 0);
+    assert_eq!(report.warnings.unresolved_citation, None);
 
     let mut session = Session::default();
     let project = session.open_project(None, dir.path()).unwrap();
@@ -157,7 +165,10 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
                     directory: Some(directory),
                     result: Ok(Compiled {
                         pdf,
-                        unresolved_citation: (id == 1).then(|| "example".into()),
+                        warnings: BuildWarnings {
+                            unresolved_citation: (id == 1).then(|| "example".into()),
+                            rejected_index_entries: id - 1,
+                        },
                     }),
                     log: String::new(),
                 },
@@ -167,6 +178,7 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
         let json = serde_json::to_value(report).unwrap();
         let expected = serde_json::json!((id == 1).then_some("example"));
         assert_eq!(json.get("unresolvedCitation"), Some(&expected));
+        assert_eq!(json["rejectedIndexEntries"], id - 1);
         assert_eq!(builds.current_output(id).is_ok(), id == 1);
         assert_eq!(builds.output(id).unwrap().preview().unwrap(), b"%PDF-1.7");
     }
@@ -284,7 +296,7 @@ fn check_bibliography(filename: &str) {
         let result = builds.finish(&job, job.run(|_| {}), None).unwrap();
         assert_eq!(result.status, "success", "{result:?}");
         assert_eq!(result.pdf_id, Some(id));
-        assert_eq!(result.unresolved_citation.as_deref(), expected);
+        assert_eq!(result.warnings.unresolved_citation.as_deref(), expected);
         let out = builds.current_output(id).unwrap();
         assert!(out.preview().unwrap().starts_with(b"%PDF-"));
         assert!(out.pdf.with_extension("synctex.gz").exists());
@@ -305,4 +317,104 @@ fn bibtex_warns_about_a_missing_entry_until_the_database_is_fixed() {
 #[ignore = "requires MiKTeX, latexmk, Perl, biblatex and Biber"]
 fn biber_warns_about_a_missing_entry_until_the_database_is_fixed() {
     check_bibliography("biber.tex");
+}
+
+#[test]
+#[ignore = "requires MiKTeX, latexmk, Perl, graphicx, makeidx and MakeIndex"]
+fn illustrated_build_isolates_outputs_and_reports_rejected_index_entries() {
+    let dir = tempfile::Builder::new()
+        .prefix("Résumé notes ")
+        .tempdir()
+        .unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/texcraft-core/tests/fixtures/illustrated");
+    let main = root.join("main.tex");
+    let chapter = root.join("chapters/signal.tex");
+    let image = root.join("figures/wave.png");
+    fs::create_dir(root.join("chapters")).unwrap();
+    fs::create_dir(root.join("figures")).unwrap();
+    fs::copy(sample.join("main.tex"), &main).unwrap();
+    fs::copy(sample.join("figures/wave.png"), &image).unwrap();
+    let original = fs::read_to_string(sample.join("chapters/signal.tex")).unwrap();
+    fs::write(&chapter, &original).unwrap();
+    // Protect files left by another editor, including nested auxiliary files.
+    let existing = ["main.pdf", "main.ind", "main.idx", "chapters/signal.aux"];
+    for file in existing {
+        fs::write(root.join(file), "Existing file").unwrap();
+    }
+    let (project, _) = Project::scan(10, &root).unwrap();
+    let mut builds = Builds::default();
+    let mut compile = |id, text: &str| {
+        fs::write(&chapter, text).unwrap();
+        let job = builds
+            .begin(id, root.clone(), main.clone(), id == 1)
+            .unwrap();
+        let report = builds
+            .finish(&job, job.run(|_| {}), Some(&project))
+            .unwrap();
+        for file in existing {
+            assert_eq!(fs::read(root.join(file)).unwrap(), b"Existing file");
+        }
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 6);
+        assert_eq!(fs::read_dir(root.join("chapters")).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(root.join("figures")).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&chapter).unwrap(), text);
+        assert_eq!(
+            fs::read(&main).unwrap(),
+            fs::read(sample.join("main.tex")).unwrap()
+        );
+        assert_eq!(
+            fs::read(&image).unwrap(),
+            fs::read(sample.join("figures/wave.png")).unwrap()
+        );
+        report
+    };
+
+    let rejected = compile(
+        1,
+        &original.replace("index{amplitude}", "index{signal!wave!amplitude!unit}"),
+    );
+    assert_eq!(rejected.status, "success", "{rejected:?}");
+    assert_eq!(rejected.pdf_id, Some(1));
+    assert_eq!(
+        serde_json::to_value(&rejected).unwrap()["rejectedIndexEntries"],
+        1
+    );
+    assert!(rejected.log.contains("!! Input index error"));
+    let repaired = compile(2, &original);
+    assert_eq!(repaired.status, "success", "{repaired:?}");
+    assert_eq!(
+        serde_json::to_value(&repaired).unwrap()["rejectedIndexEntries"],
+        0
+    );
+    let missing = compile(3, &original.replace("wave.png", "absent.png"));
+    assert_eq!(missing.status, "failed", "{missing:?}");
+    assert_eq!(missing.pdf_id, Some(2));
+    let error = &missing.diagnostics[0];
+    assert!(error.message.contains("absent.png"), "{error:?}");
+    assert_eq!(error.line, 7);
+    assert_eq!(
+        error.target,
+        Some(Target::Project {
+            entry: project.entry_for(&chapter).unwrap()
+        })
+    );
+
+    let output = builds.output(2).unwrap();
+    assert!(output.preview().unwrap().starts_with(b"%PDF-"));
+    let out = output.pdf.parent().unwrap();
+    for file in [
+        "main.idx",
+        "main.ilg",
+        "main.synctex.gz",
+        "chapters/signal.aux",
+    ] {
+        assert!(out.join(file).metadata().unwrap().len() > 0);
+    }
+    let index = fs::read_to_string(out.join("main.ind")).unwrap();
+    assert!(
+        index.contains(r"\item amplitude, 2") && index.contains(r"\item sampling, 1, 2"),
+        "{index}"
+    );
 }

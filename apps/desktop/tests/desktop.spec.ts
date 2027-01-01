@@ -16,6 +16,7 @@ interface Host {
   jobs: { main: unknown, trust: unknown, revisions: unknown }[]
   finishBuild?: (status: string) => void
   unresolvedCitation?: string
+  rejectedIndexEntries?: number
   holdPreview?: boolean
   releasePreview?: () => void
   invalidPreview?: boolean
@@ -99,7 +100,8 @@ test.beforeEach(async ({ page }) => {
                 { file: '../outside.tex', line: 1, message: '<em>Untrusted</em>', target: null },
               ] : []
               const unresolvedCitation = status === 'success' ? host.unresolvedCitation ?? null : null
-              return { status, message, pdfId, diagnostics, unresolvedCitation, log: '<em>Untrusted log</em>' }
+              const rejectedIndexEntries = status === 'success' ? host.rejectedIndexEntries ?? 0 : 0
+              return { status, message, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries, log: '<em>Untrusted log</em>' }
             }
             case 'navigate': {
               const request = args.request as Navigation
@@ -598,6 +600,33 @@ test('a citation warning keeps the current PDF available and clears after a bibl
   await expect(summary).toHaveText('PDF ready')
   await expect(preview(page)).toContainText('Revision 2 page 1')
   await expect(library).toBeFocused()
+})
+
+test('index rejections keep the PDF current and can appear alongside a citation warning', async ({ page }) => {
+  await openProject(page)
+  await page.evaluate(() => { window.host.rejectedIndexEntries = 1 })
+  await compile(page, 'success', true)
+  const summary = output(page).getByRole('status')
+  await expect(summary).toHaveText('PDF ready · MakeIndex rejected 1 entry')
+  await expect(output(page).locator('.warning span:not(.sr-only)')).toHaveText('PDF ready · MakeIndex rejected 1 entry')
+  await expect(preview(page)).toContainText('Revision 1 page 1')
+  await expect(button(page, 'Export PDF')).toBeVisible()
+  await expect(source(page)).toBeFocused()
+  await page.evaluate(() => {
+    window.host.rejectedIndexEntries = 2
+    window.host.unresolvedCitation = 'unknown'
+  })
+  await page.setViewportSize({ width: 512, height: 360 })
+  await compile(page, 'success')
+  await expect(summary).toHaveText('PDF ready · Unresolved citation “unknown” · MakeIndex rejected 2 entries')
+  await expect(button(page, 'Build log')).toBeInViewport()
+  await page.evaluate(() => {
+    delete window.host.unresolvedCitation
+    delete window.host.rejectedIndexEntries
+  })
+  await compile(page, 'success')
+  await expect(summary).toHaveText('PDF ready')
+  await expect(output(page).locator('.warning')).toHaveCount(0)
 })
 
 test('the bibliography outline follows edits and opens an entry by keyboard', async ({ page }) => {
