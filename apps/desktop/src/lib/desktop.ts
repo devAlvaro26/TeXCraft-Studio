@@ -25,7 +25,15 @@ export interface Failure {
   documentId?: number
 }
 
+export interface Diagnostic {
+  file: string
+  line: number
+  message: string
+  target: { kind: 'project', entry: number } | { kind: 'standalone' } | null
+}
+
 export interface BuildReport {
+  diagnostics: Diagnostic[]
   status: 'success' | 'failed' | 'setup' | 'canceled'
   message: string
   log: string
@@ -55,6 +63,7 @@ export const desktop = {
     notify: (progress: Progress) => void) =>
     invoke<BuildReport>('start_build', { workspace, main, revisions, trust, progress: new Channel<Progress>(notify) }),
   cancelBuild: (buildId: number) => invoke<void>('cancel_build', { buildId }),
+  readPreview: (pdfId: number) => invoke<ArrayBuffer>('read_preview', { pdfId }),
   exportPdf: (pdfId: number) => invoke<boolean>('export_pdf', { pdfId }),
   folder: (current: number | null) => invoke<Omit<Project, 'main'> | null>('open_project', { current }),
   openEntry: (projectId: number, entry: number) =>

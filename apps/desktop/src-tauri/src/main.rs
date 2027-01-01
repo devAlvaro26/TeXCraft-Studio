@@ -170,7 +170,7 @@ async fn start_build(
             let _ = progress.send(event);
         });
         let mut session = shared.lock().map_err(|_| Failure::stale())?;
-        session.builds.finish(job.id, attempt)
+        session.finish_build(&job, attempt)
     })
     .await
     .map_err(|_| Failure::new("worker", "The build worker was interrupted."))?
@@ -183,6 +183,17 @@ async fn cancel_build(state: State<'_, Workspace>, build_id: u32) -> Result<(), 
         .map_err(|_| Failure::stale())?
         .builds
         .cancel(build_id)
+}
+
+#[tauri::command]
+async fn read_preview(
+    state: State<'_, Workspace>,
+    pdf_id: u32,
+) -> Result<tauri::ipc::Response, Failure> {
+    let output = run_io(&state, move |session| session.builds.output(pdf_id)).await?;
+    tauri::async_runtime::spawn_blocking(move || output.preview().map(tauri::ipc::Response::new))
+        .await
+        .map_err(|_| Failure::new("worker", "The preview was interrupted."))?
 }
 
 #[tauri::command]
@@ -228,6 +239,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start_build,
             cancel_build,
+            read_preview,
             export_pdf,
             open_document,
             open_project,

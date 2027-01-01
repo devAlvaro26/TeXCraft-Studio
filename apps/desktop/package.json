@@ -21,6 +21,7 @@
     "@lezer/highlight": "^1.2.5",
     "@lucide/svelte": "^1.96.0",
     "@tauri-apps/api": "^2.13.0",
+    "pdfjs-dist": "^6.5.438",
     "svelte": "^5.63.0"
   },
   "devDependencies": {

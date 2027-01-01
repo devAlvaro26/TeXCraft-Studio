@@ -14,6 +14,9 @@ interface Host {
   destroyed: boolean
   jobs: { main: unknown, trust: unknown, revisions: unknown }[]
   finishBuild?: (status: string) => void
+  holdPreview?: boolean
+  releasePreview?: () => void
+  invalidPreview?: boolean
   exported?: number
   lateProgress?: () => void
 }
@@ -36,6 +39,28 @@ test.beforeEach(async ({ page }) => {
       text: '\\section{Introduction}\nFirst line\n\\subsection{Area}\nA = πr²\n',
       cancelPicker: false, invalidFile: false, conflict: false, pauseWrite: false, destroyed: false,
     }
+    // A real three-page PDF with identifiable revisions, no TeX installation required.
+    function preview(revision: number) {
+      const objects = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Count 3 /Kids [4 0 R 6 0 R 8 0 R] >>',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      ]
+      for (let i = 1; i <= 3; i++) {
+        const content = 'BT /F1 20 Tf 40 940 Td (Revision ' + revision + ' page ' + i + ') Tj ET\n'
+        objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 1000] /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (objects.length + 2) + ' 0 R >>')
+        objects.push('<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream')
+      }
+      let pdf = '%PDF-1.4\n'
+      let xref = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n'
+      objects.forEach((value, i) => {
+        xref += String(pdf.length).padStart(10, '0') + ' 00000 n \n'
+        pdf += (i + 1) + ' 0 obj\n' + value + '\nendobj\n'
+      })
+      return new TextEncoder().encode(pdf + xref + 'trailer\n<< /Size ' + (objects.length + 1)
+        + ' /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF\n').buffer
+    }
+
     let id = 0
     let revision = 0
     let project: number | null = null
@@ -62,7 +87,18 @@ test.beforeEach(async ({ page }) => {
               if (status === 'success') pdfId = buildId
               const message = status === 'setup' ? 'Install Perl and check PATH.' :
                 status === 'success' ? 'PDF ready' : status === 'canceled' ? 'Build canceled' : 'Build failed'
-              return { status, message, pdfId, log: '<em>Untrusted log</em>' }
+              const diagnostics = status === 'failed' ? [
+                { file: project ? './parts/data.tex' : 'chapter.tex', line: 2, message: 'Undefined control sequence.',
+                  target: project ? { kind: 'project', entry: 1 } : { kind: 'standalone' } },
+                { file: '../outside.tex', line: 1, message: '<em>Untrusted</em>', target: null },
+              ] : []
+              return { status, message, pdfId, diagnostics, log: '<em>Untrusted log</em>' }
+            }
+            case 'read_preview': {
+              if (args.pdfId !== pdfId || !pdfId) throw new Error('Wrong PDF')
+              const requested = pdfId
+              if (host.holdPreview) await new Promise<void>(resolve => { host.releasePreview = resolve })
+              return host.invalidPreview ? new ArrayBuffer(0) : preview(requested)
             }
             case 'cancel_build':
               if (args.buildId !== host.jobs.length) throw new Error('Wrong build ID')
@@ -82,6 +118,7 @@ test.beforeEach(async ({ page }) => {
               project = ++id
               entries.clear()
               host.main = null
+              pdfId = null
               return { id: project, name: 'Geometry α', files: host.files.map(({ path }) =>
                 ({ path, mainEligible: path.endsWith('.tex') })) }
             case 'open_project_file': {
@@ -92,6 +129,7 @@ test.beforeEach(async ({ page }) => {
             }
             case 'set_main_document':
               if (!target) throw new Error('Unknown file')
+              if (host.main !== target.entry) pdfId = null
               host.main = target.entry
               return host.main
             case 'close_project':
@@ -496,4 +534,144 @@ test('an unresolved save conflict prevents tool execution', async ({ page }) => 
   await expect(button(page, 'Reload from disk')).toBeVisible()
   await expect(source(page)).toContainText('Local')
   expect(await page.evaluate(() => window.host.jobs)).toHaveLength(0)
+})
+
+async function compile(page: Page, result: 'success' | 'failed', trust = false) {
+  await page.keyboard.press('Control+Enter')
+  if (trust) await button(page, 'Trust and compile').click()
+  await expect(output(page)).toContainText('Compiling')
+  await page.evaluate(status => window.host.finishBuild!(status), result)
+  await expect(output(page)).not.toContainText('Compiling')
+}
+
+const preview = (page: Page) => page.getByRole('region', { name: 'PDF preview' })
+
+test('preview keeps its page and zoom through a chapter error, repair, and cancellation', async ({ page }) => {
+  await openProject(page)
+  await compile(page, 'success', true)
+  const pdf = preview(page)
+  await expect(pdf).toContainText('Revision 1 page 1')
+  await expect(pdf.locator('canvas').first()).toBeVisible()
+  await expect(source(page)).toBeFocused()
+  await page.keyboard.press('F6')
+  await expect(pdf).toBeFocused()
+  await page.keyboard.press('F6')
+  await expect(mainFile(page)).toBeFocused()
+  await page.keyboard.press('F6')
+  await expect(source(page)).toBeFocused()
+  await button(page, 'Zoom in').click()
+  const zoom = await page.locator('.zoom').innerText()
+  await button(page, 'Next page').click()
+  await expect(page.getByLabel('Page number')).toHaveValue('2')
+  await pdf.evaluate(el => { el.scrollTop += 80 })
+  const position = await pdf.evaluate(el => el.scrollTop)
+  await compile(page, 'failed')
+  await expect(page.getByText('Previous PDF', { exact: true })).toBeVisible()
+  await expect(pdf).toContainText('Revision 1 page 2')
+  await expect(output(page)).toContainText('../outside.tex')
+  await expect(output(page).getByRole('button', { name: /outside/ })).toHaveCount(0)
+  await expect(output(page).locator('em')).toHaveCount(0)
+  const jump = output(page).getByRole('button', { name: /parts\/data.tex · line 2/ })
+  await jump.press('Enter')
+  await expect(source(page)).toBeFocused()
+  await expect(tab(page, 'data.tex')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('footer')).toContainText('Ln 2, Col 1')
+  await page.keyboard.insertText('New formula ')
+  await tab(page, 'main.tex').click()
+  await jump.click()
+  await expect(source(page)).toContainText('New formula')
+  await page.keyboard.press('Control+z')
+  await expect(status(page)).toHaveText('Saved')
+  await compile(page, 'success')
+  await expect(pdf).toContainText('Revision 3 page 2')
+  await expect(page.locator('.zoom')).toHaveText(zoom)
+  await expect.poll(() => pdf.evaluate(el => el.scrollTop)).toBeCloseTo(position, 0)
+  await expect(page.getByText('Previous PDF', { exact: true })).toHaveCount(0)
+  await button(page, 'Compile').click()
+  await expect(output(page)).toContainText('Compiling')
+  await button(page, 'Cancel build').click()
+  await expect(output(page)).toContainText('Build canceled')
+  await expect(pdf).toContainText('Revision 3 page 2')
+  await expect(page.getByText('Previous PDF', { exact: true })).toBeVisible()
+  await mainFile(page).selectOption('1')
+  await expect(pdf).toHaveCount(0)
+  await expect(output(page)).toHaveCount(0)
+})
+
+test('split controls, compact PDF mode, and standalone diagnostic bounds', async ({ page }) => {
+  await open(page)
+  await compile(page, 'success', true)
+  const pdf = preview(page)
+  await expect(pdf).toContainText('Revision 1 page 1')
+  const divider = page.getByRole('separator', { name: 'Source width' })
+  await divider.press('ArrowLeft')
+  await expect(divider).toHaveAttribute('aria-valuenow', '48')
+  await divider.press('End')
+  await expect(divider).toHaveAttribute('aria-valuenow', '60')
+  await button(page, 'Zoom in').click()
+  await button(page, 'Fit to width').click()
+  await expect(button(page, 'Fit to width')).toHaveAttribute('aria-pressed', 'true')
+  await page.setViewportSize({ width: 1024, height: 720 })
+  await expect(page.getByRole('complementary')).toBeHidden()
+  await page.setViewportSize({ width: 512, height: 360 })
+  await expect(pdf).toBeHidden()
+  await expect(button(page, 'Compile')).toBeInViewport()
+  await button(page, 'PDF').click()
+  await expect(source(page)).toBeHidden()
+  await expect(pdf).toContainText('Revision 1 page 1')
+  await page.getByLabel('Page number').fill('3')
+  await page.getByLabel('Page number').press('Enter')
+  await expect(pdf).toContainText('Revision 1 page 3')
+  await button(page, 'Previous page').click()
+  await expect(page.getByLabel('Page number')).toHaveValue('2')
+  await compile(page, 'failed')
+  const jump = output(page).getByRole('button', { name: /chapter.tex · line 2/ })
+  await jump.click()
+  await expect(source(page)).toBeFocused()
+  await expect(page.locator('footer')).toContainText('Ln 2, Col 1')
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('Only one line')
+  await jump.click()
+  await expect(page.getByRole('alert')).toContainText('no longer in the document')
+  await expect(source(page)).toHaveText('Only one line')
+})
+
+test('late PDF data cannot replace a newer build and an unreadable PDF can be retried', async ({ page }) => {
+  await openProject(page)
+  await page.evaluate(() => { window.host.holdPreview = true })
+  await compile(page, 'success', true)
+  await page.waitForFunction(() => !!window.host.releasePreview)
+  await page.evaluate(() => { window.host.holdPreview = false })
+  await compile(page, 'success')
+  await expect(preview(page)).toContainText('Revision 2 page 1')
+  await page.evaluate(() => { window.host.releasePreview!() })
+  await page.evaluate(() => { window.host.invalidPreview = true })
+  await compile(page, 'success')
+  await expect(page.getByRole('alert')).toContainText('Could not load')
+  await expect(preview(page)).toContainText('Revision 2 page 1')
+  await page.evaluate(() => { window.host.invalidPreview = false })
+  await button(page, 'Retry').click()
+  await expect(preview(page)).toContainText('Revision 3 page 1')
+  await button(page, 'Close project').click()
+  await expect(preview(page)).toHaveCount(0)
+})
+
+test('page controls still reach every sheet at minimum zoom', async ({ page }) => {
+  await openProject(page)
+  await compile(page, 'success', true)
+  const pdf = preview(page)
+  await expect(pdf).toContainText('Revision 1 page 1')
+  for (let i = 0; i < 5; i++) await button(page, 'Zoom out').click()
+  await expect(page.locator('.zoom')).toHaveText('25%')
+  const number = page.getByLabel('Page number')
+  await expect(number).toHaveValue('1')
+  await button(page, 'Next page').click()
+  await expect(number).toHaveValue('2')
+  await button(page, 'Next page').click()
+  await expect(number).toHaveValue('3')
+  await button(page, 'Editor').click()
+  await button(page, 'Split').click()
+  await expect(number).toHaveValue('3')
+  await button(page, 'Previous page').click()
+  await expect(number).toHaveValue('2')
 })

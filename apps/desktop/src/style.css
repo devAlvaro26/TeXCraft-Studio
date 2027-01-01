@@ -22,6 +22,7 @@ svg { flex-shrink: 0; stroke-width: 1.8 }
 .grow { flex: 1 }
 .window {
   --bg: #fff;
+  --viewer: #e9edf0;
   --canvas: #f9fbfb;
   --sidebar: #f6f8f9;
   --hover: #e9f0f1;
@@ -46,6 +47,7 @@ svg { flex-shrink: 0; stroke-width: 1.8 }
 .dark {
   color-scheme: dark;
   --bg: #172127;
+  --viewer: #10191e;
   --canvas: #141d22;
   --sidebar: #141d22;
   --hover: #293941;
@@ -170,7 +172,40 @@ nav p { color: var(--muted); font-size: 13px; padding: 0 10px }
 .heading small { color: var(--muted); font-variant-numeric: tabular-nums }
 .heading[aria-current] { background: var(--selected); color: var(--accent); font-weight: 600 }
 .project-file span, summary span, .heading span, .file-tab span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.source { display: flex; flex-direction: column; min-width: 0 }
+.panes { display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-width: 0 }
+.panes.split { grid-template-columns: minmax(0, var(--ratio)) 0 minmax(0, 1fr) }
+.panes [role=separator] {
+  width: 10px;
+  margin-left: -5px;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: pan-y;
+  display: grid;
+  place-items: center;
+  outline-offset: -2px;
+}
+.panes [role=separator]::before { content: ""; height: 100%; width: 1px; background: var(--line) }
+.panes [role=separator]:is(:hover, :focus-visible, :active)::before { width: 3px; background: var(--accent) }
+.source:not([hidden]) { display: flex; flex-direction: column; min-width: 0; container-type: inline-size }
+.preview-pane { min-width: 0; min-height: 0 }
+.view-modes { display: flex; gap: 2px; padding-block: 4px }
+.view-modes button { min-height: 25px; padding-inline: 10px; font-weight: 600 }
+.diagnostics { display: grid; min-width: 0; justify-items: start; max-height: 16vh; overflow: auto }
+.build-result .diagnostic {
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: inherit;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+@container (max-width: 530px) {
+  .source .editor-tools { padding-inline: 6px; gap: 2px }
+  .source .file-tab { padding-inline: 8px; gap: 5px }
+  .source .history, .source .editor-tools .divider { display: none }
+  .source .editor-host .cm-lineNumbers .cm-gutterElement { min-width: 38px; padding-inline: 4px 8px }
+  .source .editor-host .cm-line { padding-inline: 10px }
+}
 .editor-tools {
   height: 46px;
   gap: 5px;
@@ -286,7 +321,7 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
   .workbench.expanded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 34%) minmax(0, 1fr) }
   aside { border-right: none; border-bottom: 1px solid var(--line) }
   aside h2 { height: 32px }
-  .workbench:has(.empty-project) { grid-template-rows: minmax(0, 1fr) 0 }
+  .workbench.expanded:has(.empty-project) { grid-template-rows: minmax(0, 1fr) 0 }
   .empty-project { display: none }
   .project-name { padding-left: 0; margin-left: 0; border: none }
   .project-name > svg { display: none }

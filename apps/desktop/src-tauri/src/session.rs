@@ -5,7 +5,7 @@ use serde::Serialize;
 use texcraft_core::LineEnding;
 use texcraft_io::{DocumentFile, FileError};
 
-use crate::build::{Builds, Job};
+use crate::build::{Attempt, Builds, Job, Report};
 use crate::project::{OpenedProject, Project};
 
 #[derive(Debug, Serialize)]
@@ -227,6 +227,10 @@ impl Session {
         }
         self.documents.remove(&id).ok_or_else(Failure::stale)?;
         Ok(())
+    }
+
+    pub fn finish_build(&mut self, job: &Job, attempt: Attempt) -> Result<Report, Failure> {
+        self.builds.finish(job, attempt, self.project.as_ref())
     }
 
     pub fn start_build(

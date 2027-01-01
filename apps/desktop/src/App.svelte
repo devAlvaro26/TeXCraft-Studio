@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { AlertTriangle, ArrowRight, BookOpen, FileText, Folder, FolderOpen, Keyboard, Moon, Play, Save, ShieldCheck, Square, Sun, X } from '@lucide/svelte'
   import Editor from './lib/Editor.svelte'
-  import { desktop, asFailure, type Failure, type Project } from './lib/desktop'
+  import { desktop, asFailure, type Diagnostic, type Failure, type Project } from './lib/desktop'
   import { DocumentTab } from './lib/tab.svelte'
   import { Build } from './lib/build.svelte'
   import BuildPanel from './lib/BuildPanel.svelte'
@@ -122,6 +122,7 @@
   async function select(tab: DocumentTab, focus = true) {
     failure = null
     active = tab
+    editor?.revealSource()
     await tick()
     if (focus && active === tab) tab.focus()
   }
@@ -142,11 +143,25 @@
         folder.main = await desktop.setMain(folder.id, tab.file.id)
         build.reset(true)
       }
+      editor?.revealSource()
+      return tab
     } catch (reason) {
       failure = asFailure(reason)
     } finally {
       switching = false
       await restoreFocus()
+    }
+  }
+
+  async function jump({ target, line }: Diagnostic) {
+    if (!target || switching || saving || build.busy) return
+    failure = null
+    const tab = target.kind === 'project' ? await openEntry(target.entry) : active
+    if (!tab || active !== tab) return
+    editor?.revealSource()
+    await tick()
+    if (active === tab && !tab.goToLine(line)) {
+      failure = { code: 'line', message: 'This line is no longer in the document. Compile again to refresh the error.' }
     }
   }
 
@@ -284,8 +299,10 @@
     if (!ready || switching || confirmation.open || shortcuts.open || trustDialog.open) return
     if (key === 'f1') shortcuts.showModal()
     else if (key === 'f6' && editor) editor.cycleFocus()
-    else if (mod && !event.shiftKey && key === 'f' && active) active.find()
-    else if (mod && key === 'o') request(event.shiftKey ? 'folder' : 'open')
+    else if (mod && !event.shiftKey && key === 'f' && active) {
+      editor?.revealSource()
+      void tick().then(() => active?.find())
+    } else if (mod && key === 'o') request(event.shiftKey ? 'folder' : 'open')
     else if (mod && active && (key === 'pagedown' || key === 'pageup')) {
       const offset = key === 'pagedown' ? 1 : -1
       void select(tabs[(tabs.indexOf(active) + tabs.length + offset) % tabs.length])
@@ -352,8 +369,8 @@
 
   <main inert={switching}>
     {#if active || project}
-      {#key project?.id}
-        <Editor bind:this={editor} {tabs} {active} {project} building={build.busy} open={openEntry} {select} close={() => request('close')} />
+      {#key workspace}
+        <Editor bind:this={editor} {tabs} {active} {project} {build} open={openEntry} {select} close={() => request('close')} />
       {/key}
     {:else}
       <section class="welcome" aria-labelledby="welcome-title">
@@ -378,7 +395,7 @@
     {/if}
   </main>
 
-  <BuildPanel {build} {target} {exportPdf} retry={() => compile()} />
+  <BuildPanel {build} {target} {project} {jump} {exportPdf} retry={() => compile()} />
 
   <dialog bind:this={trustDialog} aria-labelledby="trust-title" aria-describedby="trust-message">
     <div class="dialog-icon"><ShieldCheck size={21}/></div>

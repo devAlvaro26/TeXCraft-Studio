@@ -1,3 +1,4 @@
+mod diagnostic;
 mod process;
 #[cfg(test)]
 mod tests;
@@ -14,9 +15,11 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tempfile::TempDir;
-use texcraft_core::{Distribution, Engine, file_diagnostics, latexmk_options};
+use texcraft_core::{Distribution, Engine, FileDiagnostic, file_diagnostics, latexmk_options};
 
+use crate::project::{Project, is_link};
 use crate::session::Failure;
+use diagnostic::Diagnostic;
 use process::Supervisor;
 
 #[derive(Debug)]
@@ -24,6 +27,7 @@ enum BuildError {
     Canceled,
     Setup(&'static str),
     Failed(String),
+    Diagnostics(Vec<FileDiagnostic>),
 }
 
 #[derive(Serialize)]
@@ -40,6 +44,7 @@ pub struct Report {
     message: String,
     log: String,
     pdf_id: Option<u32>,
+    diagnostics: Vec<Diagnostic>,
 }
 
 pub struct Output {
@@ -49,6 +54,40 @@ pub struct Output {
 }
 
 impl Output {
+    fn open_pdf(&self) -> io::Result<File> {
+        let metadata = fs::symlink_metadata(&self.pdf)?;
+        if !metadata.is_file() || is_link(&metadata) {
+            return Err(io::Error::other("The PDF file changed."));
+        }
+        File::open(&self.pdf)
+    }
+
+    pub fn preview(&self) -> Result<Vec<u8>, Failure> {
+        const LIMIT: u64 = 64 * 1024 * 1024;
+        let unavailable = || Failure::new("preview", "Could not read the PDF. Compile again.");
+        let mut bytes = Vec::new();
+        let file = self.open_pdf().map_err(|_| unavailable())?;
+        let too_large = || {
+            Failure::new(
+                "preview",
+                "This PDF exceeds the 64 MiB preview limit. Export it to view it.",
+            )
+        };
+        if file.metadata().map_err(|_| unavailable())?.len() > LIMIT {
+            return Err(too_large());
+        }
+        file.take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| unavailable())?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(too_large());
+        }
+        if !bytes.starts_with(b"%PDF-") {
+            return Err(unavailable());
+        }
+        Ok(bytes)
+    }
+
     pub fn export(&self, destination: &Path) -> Result<(), Failure> {
         if !destination
             .extension()
@@ -59,7 +98,7 @@ impl Output {
         let parent = destination.parent().ok_or_else(Failure::stale)?;
         let copy = || -> io::Result<()> {
             let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            io::copy(&mut File::open(&self.pdf)?, &mut file)?;
+            io::copy(&mut self.open_pdf()?, &mut file)?;
             file.as_file().sync_all()?;
             file.persist_noclobber(destination)?;
             Ok(())
@@ -140,7 +179,13 @@ impl Builds {
         Ok(())
     }
 
-    pub fn finish(&mut self, id: u32, attempt: Attempt) -> Result<Report, Failure> {
+    pub fn finish(
+        &mut self,
+        job: &Job,
+        attempt: Attempt,
+        project: Option<&Project>,
+    ) -> Result<Report, Failure> {
+        let id = job.id;
         let (_, flag) = self
             .running
             .take_if(|(current, _)| *current == id)
@@ -156,6 +201,7 @@ impl Builds {
             result
         };
         self.last_failure = None;
+        let mut diagnostics = Vec::new();
         let (status, message) = match result {
             Ok(pdf) => {
                 let output = Output {
@@ -172,6 +218,13 @@ impl Builds {
                     BuildError::Canceled => ("canceled", "Build canceled".into()),
                     BuildError::Setup(hint) => ("setup", hint.into()),
                     BuildError::Failed(message) => ("failed", message),
+                    BuildError::Diagnostics(errors) => {
+                        diagnostics = errors
+                            .into_iter()
+                            .map(|error| Diagnostic::resolve(error, job, project))
+                            .collect();
+                        ("failed", "Compilation failed".into())
+                    }
                 }
             }
         };
@@ -179,6 +232,7 @@ impl Builds {
             status,
             message,
             log,
+            diagnostics,
             pdf_id: self.last_pdf.as_ref().map(|p| p.id),
         })
     }
@@ -314,14 +368,15 @@ impl Job {
         let pdf = out.join(name).with_extension("pdf");
         if !status.success() {
             let log = read_tail(&pdf.with_extension("log")).unwrap_or_default();
-            let reason = file_diagnostics(&log)
-                .first()
-                .map(|error| format!("{} · line {} · {}", error.file, error.line, error.message))
-                .unwrap_or_else(|| "Build failed. Check the build log for details.".into());
-            return Err(BuildError::Failed(reason));
+            let errors = file_diagnostics(&log);
+            return Err(if errors.is_empty() {
+                BuildError::Failed("Build failed. Check the build log for details.".into())
+            } else {
+                BuildError::Diagnostics(errors)
+            });
         }
         let mut header = [0; 5];
-        if !fs::symlink_metadata(&pdf).is_ok_and(|meta| meta.is_file())
+        if !fs::symlink_metadata(&pdf).is_ok_and(|meta| meta.is_file() && !is_link(&meta))
             || File::open(&pdf)
                 .and_then(|mut file| file.read_exact(&mut header))
                 .is_err()

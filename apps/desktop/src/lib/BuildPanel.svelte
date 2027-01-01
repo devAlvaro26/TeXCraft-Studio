@@ -1,8 +1,11 @@
 <script lang="ts">
   import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleStop, Download, Terminal } from '@lucide/svelte'
+  import type { Diagnostic, Project } from './desktop'
   import type { Build } from './build.svelte'
 
-  let { build, target, exportPdf, retry }: {
+  let { build, target, project, jump, exportPdf, retry }: {
+    project: Project | null
+    jump: (diagnostic: Diagnostic) => void
     build: Build
     target: string
     exportPdf: (id: number) => void
@@ -11,7 +14,15 @@
   let expanded = $state(false)
   const report = $derived(build.report)
   const problem = $derived(!build.busy && (report?.status === 'failed' || report?.status === 'setup'))
+  const diagnostics = $derived(report?.diagnostics ?? [])
   const previous = $derived(build.stale || report?.status !== 'success')
+  const summary = $derived((report?.message ?? '') + (report?.status === 'success' && build.stale ? ' · Source changed since build' : ''))
+
+  function describe(error: Diagnostic) {
+    const file = error.target?.kind === 'project' ? project?.files[error.target.entry]?.path : null
+    return (file ?? error.file) + ' · line ' + error.line + ' · ' + error.message
+  }
+
   const labels = {
     idle: '', saving: 'Saving changes…', checking: 'Checking MiKTeX, Perl, and latexmk…',
     compiling: 'Compiling', canceling: 'Canceling build…',
@@ -21,7 +32,10 @@
 {#if build.busy || report}
   <section class={['build-panel', { problem }]} aria-label="Build output">
     <div class="build-summary">
-      <div class="build-result" role="status">
+      <div class="build-result">
+        <span class="sr-only" role="status">{!build.busy && report
+          ? diagnostics.length ? summary + ' · ' + describe(diagnostics[0]) : summary
+          : labels[build.phase]}</span>
         {#if build.busy}
           <progress aria-label="Build in progress"></progress>
           <span>{labels[build.phase]}{build.phase === 'compiling' ? ' ' + target + '…' : ''}</span>
@@ -29,7 +43,19 @@
           {#if problem}<AlertTriangle size={16} />
           {:else if report.status === 'canceled'}<CircleStop size={16} />
           {:else}<CheckCircle2 size={16} />{/if}
-          <span>{report.message}{report.status === 'success' && build.stale ? ' · Source changed since build' : ''}</span>
+          {#if diagnostics.length}
+            <div class="diagnostics">
+              {#each diagnostics as error}
+                {#if error.target}
+                  <button class="diagnostic" title="Go to source" onclick={() => jump(error)}>{describe(error)}</button>
+                {:else}
+                  <span>{describe(error)}</span>
+                {/if}
+              {/each}
+            </div>
+          {:else}
+            <span>{summary}</span>
+          {/if}
         {/if}
       </div>
       {#if report && !build.busy}

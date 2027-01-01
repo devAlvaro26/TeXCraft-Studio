@@ -12,7 +12,7 @@ The editor **coordinates existing LaTeX tools**. This lets us focus on protectin
 | Tauri 2 | Native file dialogs, permissions, processes, and messaging | Webview differences and local resource access |
 | Svelte, TypeScript, and Vite | Panels, keyboard commands, preferences, and visible state | Avoid copying the document on every keystroke |
 | [CodeMirror 6](https://codemirror.net/docs/extensions/) | Editing, history, selection, and extensions | Verify LaTeX highlighting with nested environments and math |
-| [PDF.js](https://mozilla.github.io/pdf.js/examples/) | Rendering, search, and text selection in the preview | Bundle the worker locally, cancel stale tasks, and limit pages in memory |
+| [PDF.js](https://mozilla.github.io/pdf.js/examples/) | Rendering and text selection in the preview | Bundle the worker locally, cancel stale tasks, and limit pages in memory |
 | [latexmk](https://ctan.org/pkg/latexmk) and a local TeX distribution | Choose build passes, run the engine, and resolve dependencies | Detect missing Perl installations, engines, fonts, and packages |
 | [TexLab](https://github.com/latex-lsp/texlab) through LSP, planned | Completions, symbols, and semantic navigation | Synchronize revisions and avoid duplicate builds on save |
 
@@ -41,7 +41,7 @@ TeXCraft-Studio/
     ├── package.json and package-lock.json
     ├── scripts/build-installer.mjs Windows installer version and release assets
     ├── src/App.svelte              window, dialogs, and save coordination
-    ├── src/lib/                    CodeMirror tabs, project files, outline, and typed bridge
+    ├── src/lib/                    CodeMirror tabs, PDF preview, project files, and typed bridge
     ├── tests/                      Playwright workflows with simulated IPC
     └── src-tauri/                  Rust host, project catalog, session, and permissions
         └── src/build/              local tool checks, process supervision, and PDF export
@@ -51,6 +51,7 @@ TeXCraft-Studio/
 
 - Tauri, its CLI, and `tauri-build` create the native window and embed the Vite output. The Tauri JS API sends commands and receives close events. Serde serializes typed replies and errors. Rust uses `tauri-plugin-dialog` for the file picker and `tempfile` for the first copy of the bundled example.
 - Svelte 5 renders the interface with Lucide icons. TypeScript, `svelte-check`, Vite, and its Svelte plugin provide strict checks, development reloads, and production assets.
+- `pdfjs-dist` supplies the PDF.js renderer, selectable text layer, and worker. Vite bundles the worker locally and loads the renderer on the first preview request. The app supplies PDF bytes directly. It does not activate PDF annotations, links, or scripts.
 - CodeMirror's state, view, commands, language, and search packages manage the text, history, navigation, and find panel. The `stex` mode from `@codemirror/legacy-modes` and Lezer highlight tags color LaTeX syntax. The lightweight outline recognizes simple single-line chapter and section headings. It does not expand macros or interpret TeX environments.
 - Playwright Test runs the [browser workflows](../apps/desktop/tests/desktop.spec.ts) in Chrome. The mock replaces the native IPC boundary only. The [desktop check](interface.md#desktop-check) exercises the actual executable.
 - [process-wrap](https://docs.rs/process-wrap/) groups each command with its descendants for cancellation and cleanup. The Windows host uses a [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), hidden console windows, and termination on drop. The Unix process group implementation still needs testing.
@@ -97,13 +98,15 @@ Each [document tab](../apps/desktop/src/lib/tab.svelte.ts) keeps a mounted CodeM
 
 Keep documents in their original folders. The window persists its theme in webview local storage. The release executable works without a database, server, or account.
 
-## Local builds and planned preview
+## Local builds and PDF preview
 
 The [build controller](../apps/desktop/src/lib/build.svelte.ts) handles one explicit request at a time. It asks for trust on first use and saves pending edits before sending the workspace ID, main selection, and all open document ID and revision pairs. The [session](../apps/desktop/src-tauri/src/session.rs) validates that set, rechecks file identity and bytes, and resolves the main document. Standalone files use their parent folder. A failed check stops the build and can identify the tab that needs attention.
 
 The [Rust coordinator](../apps/desktop/src-tauri/src/build/mod.rs) allocates a unique job ID. A blocking worker runs the probes and latexmk without holding the session lock. A [Tauri channel](https://v2.tauri.app/develop/calling-rust/) delivers the job ID and progress. The command promise resolves with the final result. Each channel ignores late progress once its request finishes. Cancel targets an individual job. Closing or replacing a workspace waits for cancellation before releasing it.
 
-The UI marks the result as older if editing continues. Each attempt uses a new temporary output directory. Rust keeps the latest successful directory and the latest failed attempt for that target. Changing the main document clears the outputs. Switching workspaces also resets trust. The successful PDF can be exported today. The preview and navigation steps in the diagram are planned for H2.2.
+The UI marks the result as older if editing continues. Each attempt uses a new temporary output directory. Rust keeps the latest successful directory and the latest failed attempt for that target. Changing the main document clears the outputs. Switching workspaces also resets trust. The [preview](../apps/desktop/src/lib/PdfPreview.svelte) requests the retained PDF by ID, keeps the displayed document until its replacement loads, and ignores late replies. Each [page renderer](../apps/desktop/src/lib/pdf.ts) owns its canvas and text layer. Only visible and nearby pages mount. Leaving that range or changing the scale cancels the rendering task. Page dimensions start with an estimate from the first sheet and update as pages load.
+
+Rust matches [diagnostic paths](../apps/desktop/src-tauri/src/build/diagnostic.rs) to catalog entries without opening paths from logs. Paths are relative to the main document's directory or absolute under the workspace root. Only a matching catalog index or the current standalone file can be a navigation target. The UI opens closed files through the usual project command, checks the one-based line against the current CodeMirror buffer, and changes only the selection and scroll position.
 
 ```mermaid
 sequenceDiagram
@@ -118,7 +121,9 @@ sequenceDiagram
     Host->>TeX: Start a job with its own ID
     TeX-->>Host: Return log and exit code
     alt Current job succeeded and PDF is readable
-        Host-->>UI: Send artifact ID and warnings
+        Host-->>UI: Send PDF ID
+        UI->>Host: Request preview by PDF ID
+        Host-->>UI: Return PDF bytes
         UI->>PDF: Load the new version and preserve position
     else Error or cancellation
         Host-->>UI: Send job status and diagnostics
@@ -143,15 +148,18 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 | `save_document(id, revision, text)` | Require an open document ID and its last acknowledged revision. Rust checks the disk version and returns the saved revision. |
 | `reload_document(id)` | Reopen the current path with a fresh ID after the user confirms discarding edits. |
 | `close_document(id)` | Release one file after handling pending edits. |
-| `start_build(workspace, main, revisions, trust, progress)` | Check the selected target and saved revisions. Accept explicit trust for this session. Send `{ buildId, phase }` while running, then return `{ status, message, log, pdfId }`. |
+| `start_build(workspace, main, revisions, trust, progress)` | Check the selected target and saved revisions. Accept explicit trust for this session. Send `{ buildId, phase }` while running, then return `{ status, message, log, pdfId, diagnostics }`. |
 | `cancel_build(buildId)` | Signal only the matching active job. Wait for the original build request to finish before starting another. |
+| `read_preview(pdfId)` | Check the current successful output ID, reject links and invalid headers, and read up to 64 MiB without holding the session lock. Return a binary IPC response as an `ArrayBuffer`. Larger files can still be exported. |
 | `export_pdf(pdfId)` | Prompt for a new PDF filename. Recheck the retained output ID, stage a copy, and refuse to replace an existing file. Canceling returns false. |
+
+Each diagnostic contains `{ file, line, message, target }`. The file is untrusted display text. A target is `{ kind: "project", entry }`, `{ kind: "standalone" }`, or `null` for an unresolved path. Only the first two enable navigation.
 
 For replacement commands, `current` is the project ID, standalone document ID, or `null` at startup. Document replies contain `id`, `entry` (null for standalone files), `name`, display `path`, normalized `text`, `lineEnding`, `hasBom`, and `revision`. The host reports failures as `{ code, message, documentId? }`. The UI uses `conflict` to offer a confirmed reload. Replacing the workspace invalidates its IDs. Reloading a single document invalidates only that document's old ID.
 
 ### Planned extensions
 
-- `read_preview(artifactId)` returns the bytes of an authorized artifact. Avoid Base64 for large PDFs. Keep the previous version until the new one passes validation. In H3, use the same ID to select the SyncTeX map.
+- In H3, use the same PDF ID to select the matching SyncTeX map.
 - For LSP, document conversions between protocol positions, CodeMirror offsets, and Rust UTF-8 byte offsets. Test CRLF, accented characters, and characters outside the Basic Multilingual Plane. TeX line numbers start at 1.
 
 ## Trust boundaries

@@ -33,7 +33,7 @@ fn access(error: std::io::Error) -> Failure {
     )
 }
 
-fn is_link(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -125,6 +125,14 @@ impl Project {
             },
             opened,
         ))
+    }
+
+    pub fn entry_for(&self, path: &Path) -> Option<u32> {
+        self.files
+            .binary_search_by(|file| file.as_path().cmp(path))
+            .ok()?
+            .try_into()
+            .ok()
     }
 
     /// The bridge accepts only indices into this project's immutable catalog.

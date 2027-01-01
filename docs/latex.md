@@ -75,7 +75,7 @@ Each [core test](../crates/texcraft-core/tests/latexmk.rs) copies only its fixtu
 - **`references`** includes another file and contains a forward reference. The test checks the PDF header, the label in the auxiliary file, the absence of unresolved reference warnings in the final log, and the compressed SyncTeX map.
 - **`error`** includes an undefined command. The test expects a failure exit code and checks that the log identifies the actual file `parts/broken.tex`, line 2, and the expected message. Comparing the complete path catches truncated paths that still end in the right filename.
 
-The [desktop integration test](../apps/desktop/src-tauri/src/build/tests.rs) uses a separate temporary project. It checks PDF and SyncTeX output, export to a new file, protection of an existing PDF, detection of an error in a chapter, cancellation, and retention of the previous PDF.
+The [desktop integration test](../apps/desktop/src-tauri/src/build/tests.rs) uses a separate temporary project. It checks PDF and SyncTeX output, export to a new file, protection of an existing PDF, matching a line 2 error to the correct catalog entry, cancellation, and byte-for-byte access to the previous PDF for preview.
 
 To check navigation manually, open PowerShell in the output directory of the successful fixture. Query the source position, then use the page, x, and y values from the first match in the reverse query.
 
@@ -94,7 +94,13 @@ The reverse query should point to `parts/data.tex`, line 2. On the original inst
 2. **Save and build.** The app saves all edits and verifies the open documents on disk. It invokes latexmk from the main file's directory with a fresh temporary output directory. External changes after verification can still affect a build. Additional tests for `\include`, bibliographies, and generated auxiliary files remain pending.
 3. **Restrict execution.** Use [`std::process::Command`](https://doc.rust-lang.org/std/process/struct.Command.html) with a resolved executable and separate arguments. Avoid shells and free-form commands. [`-norc`](https://manpages.debian.org/testing/latexmk/latexmk.1.en.html) skips automatic latexmk configuration files, including the user's files. Disable TeX shell escape and automatic package installation in [MiKTeX](https://docs.miktex.org/manual/miktex-pdftex.html). These settings **do not sandbox the process** or guarantee that an unfamiliar document is safe. Require project trust before running tools, including builds on save.
 4. **Supervise the job.** The [supervisor](../apps/desktop/src-tauri/src/build/process.rs) runs probes and compilation on a worker with a shared three-minute deadline. It directs both streams to disk. Canceling stops the process group and waits for exit. Windows uses a Job Object. The editor remains usable during this work.
-5. **Publish results and report diagnostics.** The host checks the job ID, exit code, and PDF header. It keeps the latest successful output and latest failed attempt in temporary directories, including their raw logs. The UI displays up to the last 48 KiB per command as plain text. A failure can show a source path, line, and message. Use **Export PDF** or **Export previous PDF** to keep a copy before closing the workspace or switching the main document. Export requires a new filename.
+5. **Publish results and report diagnostics.** The host checks the job ID, exit code, and PDF header. It keeps the latest successful output and latest failed attempt in temporary directories, including their raw logs. The UI displays up to the last 48 KiB per command as plain text. For failed builds, the host uses the same bounded tail of the engine log to extract file, line, and message records. Use **Export PDF** or **Export previous PDF** to keep a copy before closing the workspace or switching the main document. Export requires a new filename.
+
+## From a TeX error to a source line
+
+TeX resolves relative inputs from the directory containing the main document. The desktop host starts there when matching diagnostic paths, including when the main document is in a subfolder. It accepts a match only for an indexed project source or the open standalone file. A path that escapes the project, an incomplete name, or an unknown file remains plain text. Inspect **Build log** if a diagnostic cannot be located.
+
+The preview uses the last successful job's PDF. A failed or canceled job never replaces it. The viewer reads at most 64 MiB per PDF to bound memory used by the binary transfer. Export is available for larger files. The app does not load annotations or open links from the PDF.
 
 ## Remaining test coverage
 

@@ -1,14 +1,14 @@
 # TeXCraft Studio
 
-TeXCraft Studio is a local LaTeX editor for desktop computers. The first release will let you open a folder, edit a document, compile its main file, and fix errors from the PDF preview or build log without losing your place.
+TeXCraft Studio is a local LaTeX editor for desktop computers. Open a folder, edit a chapter, compile the main document, and check the PDF alongside your source.
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
-**Current status · H2.1** — Edit a local project in tabs, compile its main document with MiKTeX, and export a PDF. Builds run in the background and can be canceled. PDF preview and clickable diagnostics come next in H2.2.
+**Current status · H2.2** — Compile with MiKTeX, preview the result offline, and select a build error to jump to the source line. The last successful PDF stays available if you cancel or the next build fails.
 
-![TeXCraft Studio on Windows after compiling main.tex with a geometry chapter open, showing PDF export and the build log](docs/build.png)
+![TeXCraft Studio on Windows showing the circle geometry chapter beside its compiled PDF](docs/preview.png)
 
-See the [interface guide](docs/interface.md) for keyboard controls, desktop checks, and the planned split view.
+See the [interface guide](docs/interface.md) for keyboard controls, desktop checks, and split view.
 
 ## Install on Windows x64
 
@@ -34,7 +34,9 @@ Run `npm run build:installer` in `apps/desktop` to create the Windows x64 instal
 
 Install MiKTeX with the pdfLaTeX format, latexmk, and Perl. See the [tool checks and setup guide](docs/latex.md). Choose **Compile** (`Ctrl+Enter`) from any tab to build the main document. Standalone `.tex` and `.ltx` documents also work. Only approve projects you trust. Local TeX tools can read and write files on your computer.
 
-After confirmation, TeXCraft Studio saves modified files, checks for conflicts, and starts the build. Keep editing or choose **Cancel**. Use **Build log** to inspect errors. **Export PDF** saves the last successful result to a new filename. Export before closing the project, replacing it, or changing the main document. The app keeps build output temporarily.
+After confirmation, TeXCraft Studio saves modified files, checks for conflicts, and starts the build. Keep editing or choose **Cancel**. The first successful build opens a split view when space allows. Use **Editor**, **Split**, or **PDF** in the status bar to switch views. The preview remembers the page, zoom, and scroll position across builds.
+
+Choose an underlined error to jump to the reported line, even in a closed chapter. Use **Build log** for the tool output. **Previous PDF** marks a preview that may be out of date. **Export PDF** saves the last successful result to a new filename. Export before closing the project, replacing it, or changing the main document. The app keeps build output temporarily.
 
 ## Run the checks
 
@@ -74,4 +76,4 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 
 Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
 
-> Use $texcraft-latex, $texcraft-rust, and $texcraft-ui to implement H2.2 from docs/roadmap.md. Render the last successful build in PDF.js and navigate from a validated diagnostic to the included source line. Preserve zoom, scroll position, and the previous PDF across a failed build. Test with the reference project in the desktop webview.
+> Use $texcraft-latex, $texcraft-rust, and $texcraft-ui to start H3 from docs/roadmap.md. Implement source-to-PDF navigation with SyncTeX from the same successful build. Test an included chapter on page 2 at different zoom levels. Keep the preview usable if the map is missing.

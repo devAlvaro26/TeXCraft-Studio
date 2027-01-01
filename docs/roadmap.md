@@ -1,6 +1,6 @@
 # Roadmap
 
-The first usable release arrives at **H2**. An author can keep a thesis open, edit a chapter, and rebuild the main document even after a compilation error. Each milestone has a testable outcome. Break larger milestones into smaller changes using H1.1 as a model.
+**H2** completes the first end-to-end editing workflow on Windows. An author can keep a thesis open, edit a chapter, and rebuild the main document even after a compilation error. Each milestone has a testable outcome. Break larger milestones into smaller changes using H1.1 as a model.
 
 | Milestone | Outcome | Acceptance criteria |
 | --- | --- | --- |
@@ -9,8 +9,8 @@ The first usable release arrives at **H2**. An author can keep a thesis open, ed
 | H1.2 · Complete | First Tauri window with Svelte and CodeMirror | Open a `.tex` file from a dialog, edit, undo, save, and reopen it. Warn before closing with unsaved changes |
 | H1.3 · Complete | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
 | H2.1 · Complete | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
-| H2.2 · Next | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
-| H3 | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
+| H2.2 · Complete | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
+| H3 · Next | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
 | H4 | Scientific documents and build profiles | Test TeX Live, BibTeX, Biber, indexes, images, engine-specific fonts, and incremental caching with real documents |
 | H5 | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
 
@@ -36,6 +36,12 @@ Use a copy of the [reference project](../crates/texcraft-core/tests/fixtures/ref
 
 The [Windows build check](interface.md#build-check) passed with MiKTeX 26.5, pdfLaTeX, and latexmk 4.90. The exported PDF included the edited chapter and a resolved reference to Section 1. A failure at line 2 left the previous PDF available. Canceling a live build preserved newer edits. The app also reported missing Perl in a separate process with a restricted PATH.
 
+## H2.2 desktop verification
+
+The [preview check](interface.md#preview-check) passed in the Windows release executable with WebView2 at 125% scaling, MiKTeX 26.5, pdfLaTeX, and latexmk 4.90. The locally bundled PDF.js worker rendered the edited formula and the reference to Section 1. Selecting the error in `parts/data.tex` focused line 2. After repair, the preview showed the new text at 72% zoom with both scroll positions preserved. Cancellation kept the last successful PDF readable. Locking the chapter blocked the save and preserved both the unsaved edit and the previous PDF. A separate launch without Perl showed setup guidance and a retry action.
+
+The Chrome suite uses a real three-page PDF and simulated native commands. It checks page navigation at minimum zoom, keyboard resizing, narrow windows, delayed replies, failed preview loads, and reopening a closed chapter. SyncTeX and TexLab remain H3 work.
+
 ## H2 acceptance scenario
 
 Work on a copy of the [reference fixture](../crates/texcraft-core/tests/fixtures/references/main.tex). Set `main.tex` as the root and open `parts/data.tex`. Edit the circle area formula, compile, and verify that the PDF shows the edit and the reference to Section 1. Add `\TeXCraftUndefined` on the second line of the included file and recompile.
@@ -53,7 +59,7 @@ Track [TeXstudio editing features](https://texstudio-org.github.io/editing.html)
 | Editing | Highlighting, search, replace, indentation, and undo | Multiple cursors, folding, snippets, customizable shortcuts, and macros |
 | Structure | File tree and main document | Chapter outline, bookmarks, global search, and label refactoring |
 | Scientific writing | Errors, references, and citations | Spell checking, symbols, table and equation wizards, and templates |
-| PDF | Split view, page navigation, and zoom | Search, selection, SyncTeX, and a separate viewer window |
+| PDF | Split view, page navigation, zoom, and text selection | Search, SyncTeX, and a separate viewer window |
 | Builds | Reproducible profile and build log | Build on save, advanced profiles, indexes, and glossaries |
 
 ## Working with AI

@@ -64,9 +64,15 @@ export class DocumentTab {
   redo() { redo(this.view); this.focus() }
 
   goTo(entry: Heading) {
-    const row = this.view.state.doc.line(Math.min(entry.line, this.view.state.doc.lines))
-    this.view.dispatch({ selection: { anchor: row.from }, scrollIntoView: true })
+    this.goToLine(entry.line)
+  }
+
+  goToLine(line: number) {
+    if (!Number.isInteger(line) || line < 1 || line > this.view.state.doc.lines) return false
+    const { from } = this.view.state.doc.line(line)
+    this.view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
     this.focus()
+    return true
   }
 
   toggleWrap() {

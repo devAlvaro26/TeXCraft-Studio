@@ -24,12 +24,13 @@ fn trust_main_and_revision_checks_precede_process_execution() {
     assert!(job.canceled.load(Ordering::Acquire));
     let report = builds
         .finish(
-            1,
+            &job,
             Attempt {
                 directory: None,
                 result: Err(BuildError::Canceled),
                 log: String::new(),
             },
+            None,
         )
         .unwrap();
     assert_eq!(report.status, "canceled");
@@ -114,6 +115,48 @@ fn expired_deadline_stops_before_spawning() {
 }
 
 #[test]
+fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
+    let mut builds = Builds::default();
+    let root = tempfile::tempdir().unwrap();
+    for id in 1..=2 {
+        let job = builds
+            .begin(
+                id,
+                root.path().to_owned(),
+                root.path().join("main.tex"),
+                true,
+            )
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let pdf = directory.path().join("main.pdf");
+        fs::write(&pdf, b"%PDF-1.7").unwrap();
+        builds
+            .finish(
+                &job,
+                Attempt {
+                    directory: Some(directory),
+                    result: Ok(pdf),
+                    log: String::new(),
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(builds.output(id).unwrap().preview().unwrap(), b"%PDF-1.7");
+    }
+    assert!(builds.output(1).is_err());
+    let out = builds.output(2).unwrap();
+    fs::write(&out.pdf, b"wrong type").unwrap();
+    assert!(out.preview().is_err());
+    File::create(&out.pdf)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(out.preview().is_err());
+    builds.reset(false);
+    assert!(builds.output(2).is_err());
+}
+
+#[test]
 #[ignore = "requires MiKTeX, latexmk and Perl"]
 fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     let dir = tempfile::Builder::new()
@@ -130,8 +173,11 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     }
     fs::write(root.join("main.pdf"), "Existing PDF").unwrap();
     let mut builds = Builds::default();
+    let (project, _) = Project::scan(10, &root).unwrap();
     let job = builds.begin(1, root.clone(), main.clone(), true).unwrap();
-    let result = builds.finish(1, job.run(|_| {})).unwrap();
+    let result = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
     assert_eq!(result.status, "success", "{result:?}");
     let out = builds.output(1).unwrap();
     assert!(out.pdf.with_extension("synctex.gz").exists());
@@ -147,11 +193,23 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     )
     .unwrap();
     let job = builds.begin(2, root.clone(), main.clone(), false).unwrap();
-    let result = builds.finish(2, job.run(|_| {})).unwrap();
+    let result = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
     assert_eq!(result.status, "failed", "{result:?}");
-    assert!(
-        result.message.contains("data.tex") && result.message.contains("line 2"),
+    let error = &result.diagnostics[0];
+    assert_eq!(error.line, 2);
+    assert!(error.message.contains("Undefined control sequence"));
+    assert_eq!(
+        error.target,
+        Some(diagnostic::Target::Project {
+            entry: project.entry_for(&root.join("parts/data.tex")).unwrap()
+        }),
         "{result:?}"
+    );
+    assert_eq!(
+        builds.output(1).unwrap().preview().unwrap(),
+        fs::read(&export).unwrap()
     );
     assert_eq!(result.pdf_id, Some(1));
 
@@ -165,7 +223,7 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
             });
         }
     });
-    let result = builds.finish(3, attempt).unwrap();
+    let result = builds.finish(&job, attempt, Some(&project)).unwrap();
     assert_eq!(result.status, "canceled", "{result:?}");
     assert_eq!(result.pdf_id, Some(1));
 }
