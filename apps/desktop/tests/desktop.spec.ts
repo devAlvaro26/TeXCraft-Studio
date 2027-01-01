@@ -1,4 +1,4 @@
-import type { Navigation } from '../src/lib/desktop'
+import type { Navigation, RecoveryDraft } from '../src/lib/desktop'
 import { expect, test, type Page } from '@playwright/test'
 
 interface Host {
@@ -26,6 +26,10 @@ interface Host {
   finishNavigation?: () => void
   exported?: number
   lateProgress?: () => void
+  recovery: (RecoveryDraft & { recoveredText: string, entry?: number })[]
+  savedDrafts: { id: number, revision: number, text: string }[]
+  discardedRecovery: string[][]
+  exportedRecovery: string[]
 }
 
 declare global {
@@ -42,7 +46,7 @@ test.beforeEach(async ({ page }) => {
         { path: 'parts/references.bib', text: 'Bibliography' },
       ],
       main: null,
-      jobs: [], requests: [],
+      jobs: [], requests: [], recovery: [], savedDrafts: [], discardedRecovery: [], exportedRecovery: [],
       text: '\\section{Introduction}\nFirst line\n\\subsection{Area}\nA = πr²\n',
       cancelPicker: false, invalidFile: false, conflict: false, pauseWrite: false, destroyed: false,
     }
@@ -170,6 +174,71 @@ test.beforeEach(async ({ page }) => {
             case 'open_example':
             case 'reload_document':
               break
+            case 'save_recovery_draft':
+              host.savedDrafts.push({
+                id: Number(args.id),
+                revision: Number(args.revision),
+                text: String(args.text),
+              })
+              return
+            case 'list_recovery_drafts':
+              return host.recovery.map(({ recoveredText: _text, entry: _entry, ...summary }) => summary)
+            case 'discard_recovery': {
+              const ids = args.ids as string[]
+              host.discardedRecovery.push(ids)
+              host.recovery = host.recovery.filter(item => !ids.includes(item.id))
+              return
+            }
+            case 'export_recovery_draft': {
+              const draftId = String(args.id)
+              host.exportedRecovery.push(draftId)
+              host.recovery = host.recovery.filter(item => item.id !== draftId)
+              return true
+            }
+            case 'restore_recovery': {
+              const ids = args.ids as string[]
+              const items = host.recovery.filter(item => ids.includes(item.id))
+              if (items[0]?.projectKey) {
+                project = ++id
+                entries.clear()
+                host.main = null
+                pdfId = null
+                const documents = items.map(item => {
+                  const entry = item.entry ?? 0
+                  const file = host.files[entry]
+                  entries.set(++id, { entry, revision: 0 })
+                  return {
+                    document: {
+                      id, entry, revision: 0, name: file.path.split('/').at(-1), path: file.path,
+                      text: file.text, lineEnding: 'LF', hasBom: false,
+                    },
+                    recoveredText: item.recoveredText,
+                    diskChanged: item.diskChanged,
+                  }
+                })
+                return {
+                  project: {
+                    id: project, name: items[0].projectName,
+                    files: host.files.map(({ path }) => ({ path, mainEligible: path.endsWith('.tex') })),
+                  },
+                  documents,
+                }
+              }
+              project = null
+              revision = 0
+              const item = items[0]
+              return {
+                project: null,
+                documents: [{
+                  document: {
+                    id: ++id, entry: null, revision: 0, name: item.name, path: item.path,
+                    text: host.text, lineEnding: 'CRLF', hasBom: true,
+                  },
+                  recoveredText: item.recoveredText,
+                  diskChanged: item.diskChanged,
+                }],
+              }
+            }
             case 'close_document':
               entries.delete(Number(args.id))
               return
@@ -948,4 +1017,112 @@ test('engine selection defaults to pdfLaTeX, preserves trust, tracks changes, an
   await engineSelect(page).selectOption('lualatex')
   await compile(page, 'success', true)
   expect(await page.evaluate(() => window.host.jobs.at(-1))).toMatchObject({ main: null, engine: 'lualatex', trust: true })
+})
+
+test('unsaved edits queue a debounced recovery backup and about dialog shows legal notices', async ({ page }) => {
+  await open(page)
+  await page.keyboard.insertText('Unsaved draft ')
+  await expect.poll(() => page.evaluate(() => window.host.savedDrafts.length), { timeout: 4000 }).toBe(1)
+  expect(await page.evaluate(() => window.host.savedDrafts[0].text)).toContain('Unsaved draft ')
+
+  await button(page, 'About TeXCraft Studio').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('GNU General Public License, version 3 (GPL-3.0)')
+  await expect(dialog).toContainText('WITHOUT ANY WARRANTY')
+  await expect(dialog).toContainText('MPL-2.0')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+})
+
+test('startup crash recovery restores project edits without overwriting disk, handles missing files, and supports discard', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.host.recovery = [
+      {
+        id: 'a'.repeat(64),
+        name: 'main.tex',
+        path: 'main.tex',
+        projectKey: 'p'.repeat(64),
+        projectName: 'Geometry α',
+        diskChanged: false,
+        missing: false,
+        savedAt: 1798830000,
+        entry: 0,
+        recoveredText: 'Recovered main content\n',
+      },
+      {
+        id: 'b'.repeat(64),
+        name: 'data.tex',
+        path: 'parts/data.tex',
+        projectKey: 'p'.repeat(64),
+        projectName: 'Geometry α',
+        diskChanged: true,
+        missing: false,
+        savedAt: 1798830001,
+        entry: 1,
+        recoveredText: 'Recovered chapter content\n',
+      },
+      {
+        id: 'c'.repeat(64),
+        name: 'deleted.tex',
+        path: 'deleted.tex',
+        projectKey: null,
+        projectName: null,
+        diskChanged: false,
+        missing: true,
+        savedAt: 1798829999,
+        recoveredText: 'Lost file text\n',
+      },
+      {
+        id: 'd'.repeat(64),
+        name: 'discard-me.tex',
+        path: 'discard-me.tex',
+        projectKey: null,
+        projectName: null,
+        diskChanged: false,
+        missing: false,
+        savedAt: 1798829998,
+        recoveredText: 'Old scratch\n',
+      },
+    ]
+  })
+  await page.goto('/')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Recover unsaved changes')
+  await expect(dialog).toContainText('Geometry α')
+  await expect(dialog).toContainText('Changed on disk since backup')
+  await expect(dialog).toContainText('Original file missing')
+
+  // Dismissing keeps the recovery banner available on the welcome screen.
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.getByRole('button', { name: /Recover unsaved changes \(4\)/ }).click()
+  await expect(dialog).toBeVisible()
+
+  // Discard a standalone draft without modifying any document.
+  await dialog.locator('.recovery-group', { hasText: 'discard-me.tex' }).getByRole('button', { name: 'Discard' }).click()
+  expect(await page.evaluate(() => window.host.discardedRecovery)).toEqual([['d'.repeat(64)]])
+  await expect(dialog).not.toContainText('discard-me.tex')
+
+  // Save a copy of the missing-original draft and verify it clears from the list.
+  await button(page, 'Save copy').click()
+  expect(await page.evaluate(() => window.host.exportedRecovery)).toEqual(['c'.repeat(64)])
+  await expect(dialog).not.toContainText('deleted.tex')
+
+  // Restoring opens both project tabs as unsaved edits without changing files on disk.
+  await button(page, 'Restore').click()
+  await expect(dialog).toBeHidden()
+  await expect(source(page)).toHaveText('Recovered main content')
+  await expect(status(page)).toHaveText('Unsaved changes')
+  expect(await page.evaluate(() => window.host.files[0].text)).toBe('\\input{parts/data}\n')
+
+  // Undo reverts cleanly to the disk version.
+  await page.keyboard.press('Control+z')
+  await expect(source(page)).toContainText('\\input{parts/data}')
+  await expect(status(page)).toHaveText('Saved')
+
+  // The second restored tab flags the external disk change and offers Reload from disk.
+  await tab(page, 'data.tex').click()
+  await expect(source(page)).toHaveText('Recovered chapter content')
+  await expect(page.getByRole('alert')).toContainText('file on disk changed')
+  await expect(button(page, 'Reload from disk')).toBeVisible()
 })

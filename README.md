@@ -4,7 +4,7 @@ TeXCraft Studio is a local LaTeX editor for desktop computers. Open a folder, ed
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
-**Current status · H4.4** — Incremental builds reuse a temporary per-target build cache outside the source folder, invalidate changed dependencies automatically (including same-second, same-size edits), and publish immutable PDF and SyncTeX snapshots so failed or canceled builds preserve both.
+**Current status · H5** — Crash recovery preserves unsaved project and standalone edits under local app data without modifying user files, **About TeXCraft Studio** displays GPL-3.0 and third-party license notices, minimal Tauri capabilities/CSP are guard-tested, and the Windows x64 NSIS installer packages with a verified SHA-256 checksum.
 
 ![TeXCraft Studio on Windows showing the circle geometry chapter beside its compiled PDF](docs/navigation.png)
 
@@ -26,7 +26,7 @@ npm run tauri -- dev
 
 Choose **Open folder** (`Ctrl+Shift+O`), select a **Main document**, and open other files from the sidebar. Use `Ctrl+Page Up` and `Ctrl+Page Down` to switch tabs. Save one file with `Ctrl+S` or all modified files with `Ctrl+Shift+S`. The folder and main selection last until you close or replace the project.
 
-To edit one existing UTF-8 document, choose **Open file** (`Ctrl+O`). This replaces the current workspace. **Open example** creates an editable document once in the app's local data folder. Editing works offline without a TeX installation or an account.
+To edit one existing UTF-8 document, choose **Open file** (`Ctrl+O`). This replaces the current workspace. **Open example** creates an editable document once in the app's local data folder. Unsaved edits are backed up automatically under local app data so you can restore them after a crash without modifying your original files. Editing works offline without a TeX installation or an account. Open the info button in the toolbar to view **About TeXCraft Studio** and license notices.
 
 Run `npm run build:installer` in `apps/desktop` to create the Windows x64 installer and its SHA-256 checksum in `target/release-assets/` at the repository root. To build just the executable, run `npm run tauri -- build --no-bundle` and launch `target/release/texcraft-desktop.exe`. See [Windows distribution](docs/distribution.md) for tag-based GitHub Releases.
 
@@ -90,4 +90,4 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 
 Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
 
-> Use $texcraft-rust and $texcraft-ui for H5 from docs/roadmap.md. Implement crash recovery for unsaved edits without overwriting user files, review desktop permissions and dependency licenses, and prepare clean-system Windows verification steps while keeping editing and compiling offline without an account.
+> Use $texcraft-latex, $texcraft-rust, and $texcraft-ui to complete post-H5 validation from docs/distribution.md and docs/roadmap.md: run the clean Windows installer/upgrade/uninstall check, run the live TeX Live integration matrix, or validate Linux or macOS natively before announcing support for additional platforms.

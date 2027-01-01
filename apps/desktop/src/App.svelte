@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { AlertTriangle, ArrowRight, BookOpen, FileText, Folder, FolderOpen, Keyboard, Moon, Play, Save, ShieldCheck, Square, Sun, X } from '@lucide/svelte'
+  import { AlertTriangle, ArrowRight, BookOpen, FileText, Folder, FolderOpen, History, Info, Keyboard, Moon, Play, Save, ShieldCheck, Square, Sun, X } from '@lucide/svelte'
   import Editor from './lib/Editor.svelte'
-  import { desktop, asFailure, ENGINES, engineLabel, type Diagnostic, type Failure, type LabelAction, type Navigation, type PdfPoint, type Project } from './lib/desktop'
+  import { desktop, asFailure, ENGINES, engineLabel, type Diagnostic, type Failure, type LabelAction, type Navigation, type PdfPoint, type Project, type RecoveryDraft } from './lib/desktop'
   import { DocumentTab } from './lib/tab.svelte'
   import { Build } from './lib/build.svelte'
   import BuildPanel from './lib/BuildPanel.svelte'
@@ -36,8 +36,38 @@
   let dark = $state(localStorage.getItem('theme') === 'dark')
   let confirmation: HTMLDialogElement
   let shortcuts: HTMLDialogElement
+  let recoveryDialog: HTMLDialogElement
+  let aboutDialog: HTMLDialogElement
+  let recoveryDrafts: RecoveryDraft[] = $state([])
   let openButton: HTMLButtonElement | undefined = $state()
   let quitAfterSave = false
+
+  interface RecoveryGroup {
+    key: string
+    title: string
+    isProject: boolean
+    missing: boolean
+    drafts: RecoveryDraft[]
+  }
+
+  const recoveryGroups = $derived.by(() => {
+    const groups: RecoveryGroup[] = []
+    const projects = new Map<string, RecoveryGroup>()
+    for (const draft of recoveryDrafts) {
+      if (!draft.missing && draft.projectKey && draft.projectName) {
+        let group = projects.get(draft.projectKey)
+        if (!group) {
+          group = { key: draft.projectKey, title: draft.projectName, isProject: true, missing: false, drafts: [] }
+          projects.set(draft.projectKey, group)
+          groups.push(group)
+        }
+        group.drafts.push(draft)
+      } else {
+        groups.push({ key: draft.id, title: draft.name, isProject: false, missing: draft.missing, drafts: [draft] })
+      }
+    }
+    return groups
+  })
   const keys = [
     ['Open folder', 'Ctrl+Shift+O'], ['Open file', 'Ctrl+O'],
     ['Switch tabs', 'Ctrl+Page Up / Down'], ['Save all', 'Ctrl+Shift+S'],
@@ -52,7 +82,7 @@
     // Handle application shortcuts before the editor's keymap.
     function shortcut(event: KeyboardEvent) {
       if (event.isComposing || event.altKey || event.shiftKey || !workspace || switching) return
-      if (confirmation.open || shortcuts.open || trustDialog.open || labelDialog.open) return
+      if (confirmation.open || shortcuts.open || trustDialog.open || labelDialog.open || recoveryDialog.open || aboutDialog.open) return
       const key = event.key.toLowerCase()
       let run: () => void
       if (event.ctrlKey && key === 'enter') run = () => compile()
@@ -69,7 +99,15 @@
     let disposed = false
     const listening = desktop.onQuit(() => request('quit')).then(stop => {
       if (disposed) stop()
-      else ready = true
+      else {
+        ready = true
+        void desktop.listRecovery().then(async drafts => {
+          if (disposed || !drafts.length) return
+          recoveryDrafts = drafts
+          await tick()
+          if (!disposed && !workspace && !recoveryDialog.open) recoveryDialog.showModal()
+        }).catch(() => {})
+      }
       return stop
     }).catch(reason => { failure = asFailure(reason) })
     return () => {
@@ -78,6 +116,74 @@
       void listening.then(stop => stop?.())
     }
   })
+
+  function persistDraft(tab: DocumentTab) {
+    if (saving || switching || !tabs.includes(tab)) return
+    const { id, revision } = tab.file
+    void desktop.saveRecoveryDraft(id, revision, tab.snapshot().toString()).catch(() => {})
+  }
+
+  async function restoreGroup(group: RecoveryGroup) {
+    if (switching || saving || build.busy) return
+    const ids = group.drafts.map(draft => draft.id)
+    navigationId++
+    switching = true
+    failure = null
+    try {
+      const restored = await desktop.restoreRecovery(workspace, ids)
+      build.reset()
+      project = restored.project ? { ...restored.project, main: null } : null
+      const opened = restored.documents.map(({ document, recoveredText, diskChanged }) => {
+        const tab = new DocumentTab(document, build.edited, persistDraft, recoveredText)
+        if (diskChanged) {
+          tab.error = {
+            code: 'conflict',
+            message: 'Recovered unsaved changes, but the file on disk changed since the backup. Review your edits, save to overwrite, or reload from disk.',
+          }
+        }
+        return tab
+      })
+      tabs = opened
+      active = opened[0] ?? null
+      recoveryDrafts = recoveryDrafts.filter(draft => !ids.includes(draft.id))
+      if (recoveryDialog.open) recoveryDialog.close()
+    } catch (reason) {
+      failure = asFailure(reason)
+    } finally {
+      switching = false
+      await restoreFocus()
+    }
+  }
+
+  async function discardGroup(group: RecoveryGroup) {
+    if (switching || saving) return
+    const ids = group.drafts.map(draft => draft.id)
+    failure = null
+    try {
+      await desktop.discardRecovery(ids)
+      recoveryDrafts = recoveryDrafts.filter(draft => !ids.includes(draft.id))
+      if (!recoveryDrafts.length && recoveryDialog.open) recoveryDialog.close()
+    } catch (reason) {
+      failure = asFailure(reason)
+    }
+  }
+
+  async function exportRecovery(draft: RecoveryDraft) {
+    if (switching || saving) return
+    switching = true
+    failure = null
+    try {
+      const saved = await desktop.exportRecovery(draft.id)
+      if (saved) {
+        recoveryDrafts = recoveryDrafts.filter(item => item.id !== draft.id)
+        if (!recoveryDrafts.length && recoveryDialog.open) recoveryDialog.close()
+      }
+    } catch (reason) {
+      failure = asFailure(reason)
+    } finally {
+      switching = false
+    }
+  }
 
   function toggleTheme() {
     dark = !dark
@@ -150,7 +256,7 @@
     try {
       let tab = tabs.find(item => item.file.entry === entry)
       if (!tab) {
-        tab = new DocumentTab(await desktop.openEntry(folder.id, entry), build.edited)
+        tab = new DocumentTab(await desktop.openEntry(folder.id, entry), build.edited, persistDraft)
         tabs = [...tabs, tab]
       }
       active = tab
@@ -298,6 +404,14 @@
       shortcuts.close()
       return
     }
+    if (aboutDialog.open) {
+      aboutDialog.close()
+      return
+    }
+    if (recoveryDialog.open) {
+      recoveryDialog.close()
+      return
+    }
     if (saving) {
       if (action === 'quit') quitAfterSave = true
       return
@@ -342,7 +456,7 @@
         tabs = tabs.filter(tab => tab !== active)
         active = tabs[index] ?? tabs.at(-1) ?? null
       } else if (action === 'reload' && active) {
-        const next = new DocumentTab(await desktop.reload(active.file.id), build.edited)
+        const next = new DocumentTab(await desktop.reload(active.file.id), build.edited, persistDraft)
         if (project) build.edited()
         else build.reset()
         tabs = tabs.map(tab => tab === active ? next : tab)
@@ -360,7 +474,7 @@
         if (!next) return
         project = null
         build.reset()
-        active = new DocumentTab(next, build.edited)
+        active = new DocumentTab(next, build.edited, persistDraft)
         tabs = [active]
       }
     } catch (reason) {
@@ -379,7 +493,7 @@
       event.preventDefault()
       return
     }
-    if (!ready || switching || confirmation.open || shortcuts.open || trustDialog.open || labelDialog.open) return
+    if (!ready || switching || confirmation.open || shortcuts.open || trustDialog.open || labelDialog.open || recoveryDialog.open || aboutDialog.open) return
     if (key === 'f1') shortcuts.showModal()
     else if (key === 'f6' && editor) editor.cycleFocus()
     else if (mod && !event.shiftKey && key === 'f' && active) {
@@ -441,6 +555,9 @@
     <button class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (F1)" onclick={() => shortcuts.showModal()}>
       <Keyboard size={19} />
     </button>
+    <button class="icon" aria-label="About TeXCraft Studio" title="About and licenses" onclick={() => aboutDialog.showModal()}>
+      <Info size={18} />
+    </button>
     <button class="icon" aria-label={dark ? 'Use light theme' : 'Use dark theme'} title={dark ? 'Use light theme' : 'Use dark theme'} onclick={toggleTheme}>
       {#if dark}<Sun size={18} />{:else}<Moon size={18} />{/if}
     </button>
@@ -482,6 +599,11 @@
             disabled={!ready} onclick={() => request('example')}>
             <BookOpen size={16} /> Open example <ArrowRight size={15} />
           </button>
+          {#if recoveryDrafts.length}
+            <button class="recovery-banner" disabled={!ready} onclick={() => recoveryDialog.showModal()}>
+              <History size={16} /> Recover unsaved changes ({recoveryDrafts.length})
+            </button>
+          {/if}
         </div>
       </section>
     {/if}
@@ -547,5 +669,57 @@
       {/each}
     </dl>
     <p>Use Tab to move out of the editor. Press Esc to dismiss a dialog.</p>
+  </dialog>
+
+  <dialog bind:this={recoveryDialog} class="wide-dialog" aria-labelledby="recovery-title">
+    <div class="dialog-top">
+      <h1 id="recovery-title">Recover unsaved changes</h1>
+      <button class="icon" aria-label="Close recovery dialog" onclick={() => recoveryDialog.close()}><X size={18}/></button>
+    </div>
+    <p>TeXCraft Studio found unsaved edits from a previous session. Restoring opens them as unsaved changes without modifying your original files on disk.</p>
+    <div class="recovery-list">
+      {#each recoveryGroups as group (group.key)}
+        <div class="recovery-group">
+          <div class="recovery-meta">
+            <strong>{group.isProject ? group.title : group.drafts[0].name}</strong>
+            {#if group.isProject}
+              <span>{group.drafts.map(d => d.path).join(', ')}</span>
+            {:else}
+              <span>{group.drafts[0].path}</span>
+            {/if}
+            {#if group.missing}
+              <span class="recovery-badge danger">Original file missing</span>
+            {:else if group.drafts.some(d => d.diskChanged)}
+              <span class="recovery-badge warning">Changed on disk since backup</span>
+            {/if}
+          </div>
+          <div class="recovery-actions">
+            {#if group.missing}
+              <button class="button primary" disabled={switching} onclick={() => exportRecovery(group.drafts[0])}>Save copy</button>
+            {:else}
+              <button class="button primary" disabled={switching} onclick={() => restoreGroup(group)}>Restore</button>
+            {/if}
+            <button class="button discard" disabled={switching} onclick={() => discardGroup(group)}>Discard</button>
+          </div>
+        </div>
+      {/each}
+    </div>
+  </dialog>
+
+  <dialog bind:this={aboutDialog} class="wide-dialog" aria-labelledby="about-title">
+    <div class="dialog-top">
+      <h1 id="about-title">About TeXCraft Studio</h1>
+      <button class="icon" aria-label="Close about dialog" onclick={() => aboutDialog.close()}><X size={18}/></button>
+    </div>
+    <p><strong>Version 0.1.0</strong> — Offline local LaTeX editor for desktop computers. Editing and compiling work locally without an account or cloud service.</p>
+    <p>TeXCraft Studio is free software distributed under the GNU General Public License, version 3 (GPL-3.0). It is provided WITHOUT ANY WARRANTY; see the <code>LICENSE</code> file included with the source distribution for details.</p>
+    <div class="about-licenses">
+      <h2>Bundled open-source components</h2>
+      <ul>
+        <li><strong>Frontend runtime</strong>: Svelte, CodeMirror 6, Lezer, Tauri JS API (MIT / Apache-2.0), PDF.js (Apache-2.0), and Lucide icons (ISC).</li>
+        <li><strong>Rust desktop host</strong>: Tauri, Serde, tempfile, url, process-wrap, and supporting crates (MIT, Apache-2.0, BSD-3-Clause, Zlib, Unicode-3.0), plus transitive MPL-2.0 crates (<code>cssparser</code>, <code>cssparser-macros</code>, <code>dtoa-short</code>, <code>option-ext</code>, <code>selectors</code>) compatible with GPL-3.0.</li>
+        <li><strong>External local tools</strong> (installed separately): MiKTeX or TeX Live, <code>latexmk</code>, Perl, SyncTeX, and optional TexLab.</li>
+      </ul>
+    </div>
   </dialog>
 </div>

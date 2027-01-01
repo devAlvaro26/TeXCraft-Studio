@@ -46,6 +46,7 @@ TeXCraft-Studio/
     ├── src/lib/                    CodeMirror tabs, PDF preview, project files, and typed bridge
     ├── tests/                      Playwright workflows with simulated IPC
     └── src-tauri/                  Rust host, project catalog, session, and permissions
+        ├── src/recovery.rs         atomic crash-recovery backups in app local data
         ├── src/build/              tool checks, process supervision, SyncTeX, and PDF export
         └── src/session/            workspace navigation and TexLab requests
 ```
@@ -138,6 +139,12 @@ sequenceDiagram
 
 During an active build, **Cancel** replaces **Compile** and additional compile shortcuts are ignored. The editor remains usable. A canceled or failed attempt cannot replace the last successful PDF.
 
+## Crash recovery
+
+While an editor tab has unsaved changes, the UI sends a debounced `save_recovery_draft` snapshot (1.2 seconds after typing pauses) using the open document's session ID and last confirmed revision. Rust validates the revision and writes a versioned JSON backup atomically via `tempfile::NamedTempFile` inside `app_local_data_dir()/recovery/<sha256(path)>.json`—never inside the user's project folder. Each entry stores a SHA-256 hash of the saved disk text alongside the draft text (bounded to 16 MiB) and skips symlinks or reparse points.
+
+Saving, reloading, or cleanly closing a document or workspace deletes its recovery backup immediately. On startup after an unexpected termination, `list_recovery_drafts` prunes any draft whose text already matches disk, flags files modified externally since the backup (`diskChanged`), and flags deleted originals (`missing`). Restoring opens the project or standalone file cleanly and applies the draft inside CodeMirror as an undoable unsaved edit without touching the original file on disk or granting build/TexLab trust. Missing originals can be exported to a new file via `persist_noclobber` (`export_recovery_draft`) or discarded.
+
 ## Source navigation
 
 The [navigation coordinator](../apps/desktop/src-tauri/src/session/navigation.rs) accepts a workspace ID and one typed operation. It checks document IDs or the current PDF ID before launching local tools on a worker. A new request supersedes the last one. Closing, saving, reloading, changing the main file, or starting a build cancels pending work. The UI also checks the active tab, cursor, buffer snapshots, and pending dialogs before applying a result.
@@ -161,7 +168,12 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 | `open_example()` | With no workspace open, create or reopen `Circle Geometry.tex` in the local app data directory. Never overwrite an existing example on open. |
 | `save_document(id, revision, text)` | Require an open document ID and its last acknowledged revision. Rust checks the disk version and returns the saved revision. |
 | `reload_document(id)` | Reopen the current path with a fresh ID after the user confirms discarding edits. |
-| `close_document(id)` | Release one file after handling pending edits. |
+| `close_document(id)` | Release one file after handling pending edits and remove its recovery draft. |
+| `save_recovery_draft(id, revision, text)` | Persist an atomic crash-recovery backup for an open dirty document under `app_local_data_dir()/recovery/`. Ignore stale revisions and delete the draft when `text` matches disk. |
+| `list_recovery_drafts()` | Return pending recovery summaries with opaque 64-character SHA-256 IDs, project grouping keys, and `diskChanged` / `missing` flags. Prune backups that already match disk. |
+| `restore_recovery(current, ids)` | Reopen the workspace cleanly and return `{ project, documents }` with recovered text applied as unsaved edits without modifying disk files or granting workspace trust. |
+| `discard_recovery(ids)` | Delete the named recovery backups without touching any user files on disk. |
+| `export_recovery_draft(id)` | Prompt for a new filename and write the recovered draft via `persist_noclobber`, refusing to overwrite an existing file. Canceling returns false. |
 | `start_build(workspace, main, engine, revisions, trust, progress)` | Check the selected target, typed engine (`pdflatex`, `xelatex`, or `lualatex`), and saved revisions. Accept explicit trust for this session. Detect MiKTeX or TeX Live from the selected engine, send `{ buildId, phase }` while running, then return `{ status, engine, distribution, incremental, passes, durationMs, message, log, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries }` (`durationMs` in milliseconds). |
 | `cancel_build(buildId)` | Signal only the matching active job. Wait for the original build request to finish before starting another. |
 | `navigate(workspace, request)` | A `forward` request takes `pdfId`, `documentId`, and `line`. A `reverse` request takes `pdfId`, `page`, `x`, and `y`. A `labels` request takes `documentId`, `action`, `line`, `character`, `buffers`, and `trust`. The response kind is `page`, `source`, or `labels`. |

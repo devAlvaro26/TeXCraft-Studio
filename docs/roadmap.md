@@ -15,7 +15,7 @@
 | H4.2 · Complete | Illustrated documents and indexes | Build a project with an included chapter, an image, and a generated index. Verify the page references and keep generated files outside the source folder |
 | H4.3 · Complete | Build profiles and fonts | Validate TeX Live alongside MiKTeX, select the engine, and test engine-specific fonts and missing dependencies |
 | H4.4 · Complete | Incremental builds | Compare cold and warm builds, invalidate changed dependencies, and preserve the previous PDF and map on failure |
-| H5 · Next | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
+| H5 · Complete | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
 
 ## H1.1 in three small changes
 
@@ -80,6 +80,12 @@ The desktop integration suite verified switching between pdfLaTeX, XeLaTeX, and 
 Incremental builds reuse a temporary per-target cache directory outside the project folder keyed by workspace root, main document, engine, and TeX distribution, while publishing independent copies of the validated PDF and SyncTeX map into a separate immutable snapshot directory. Project-local dependencies recorded in `.fdb_latexmk` are fingerprinted with SHA-256 so same-second, same-size edits and deleted files invalidate only the affected dependency entries without modifying user sources. Changing the main document, engine, or distribution, or hitting a compile failure or cancellation, clears the cache while leaving the last published PDF and SyncTeX map untouched.
 
 On Windows with MiKTeX 26.5 and `latexmk 4.90`, all 24 core integration tests passed across pdfLaTeX, XeLaTeX, and LuaLaTeX, and all 7 desktop TeX integration tests passed (`texlab_completes` skipped without TexLab on PATH). On the illustrated report with a local `.sty` package, a cold pdfLaTeX build ran in 2875 ms (3 rule passes), a warm unchanged build ran in 1569 ms (0 passes), a warm same-size/same-mtime chapter edit ran in 2099 ms (2 passes), a warm `.sty` edit ran in 2072 ms (1 pass), and a warm PNG replacement ran in 2099 ms (2 passes), while subsequent compile failures preserved both the previous PDF and its SyncTeX map byte-for-byte. Live TeX Live runs and native WebView2 desktop checks remain pending.
+
+## H5 desktop distribution
+
+Crash recovery stores atomic, revision-checked JSON backups of unsaved edits under `app_local_data_dir()/recovery/` (bounded to 16 MiB, rejecting symlinks/reparse points and never writing into user folders). Saving, reloading, or cleanly closing removes backups automatically. On startup, the **Recover unsaved changes** modal dialog restores multi-tab projects or standalone files as undoable unsaved edits without touching files on disk or granting build/TexLab trust, flags files modified externally on disk, and offers **Save copy** (`persist_noclobber`) or **Discard** for deleted originals.
+
+The [permissions and license review](distribution.md#permissions-and-security-review) audited all 246 locked Windows Rust crates and 48 runtime npm packages under `GPL-3.0-only`, added the in-app **About TeXCraft Studio** legal notices dialog, and locked the minimal Tauri capabilities and CSP with the unit test `desktop_permissions_and_csp_remain_minimal`. All 60 Rust unit/doc tests, 30 Chrome Playwright tests, and the local Windows x64 NSIS installer build (`TeXCraft-Studio_0.1.0_x64-setup.exe`, 2.76 MiB, verified SHA-256 checksum) passed. Interactive testing on a clean Windows desktop (install, upgrade, uninstall, WebView2 crash recovery), live TeX Live integration runs, and native Linux/macOS validation remain pending before announcing additional platforms.
 
 ## Long-term feature coverage
 

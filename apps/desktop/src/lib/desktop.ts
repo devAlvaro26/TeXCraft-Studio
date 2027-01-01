@@ -19,6 +19,28 @@ export interface Project {
   main: number | null
 }
 
+export interface RecoveryDraft {
+  id: string
+  name: string
+  path: string
+  projectKey: string | null
+  projectName: string | null
+  diskChanged: boolean
+  missing: boolean
+  savedAt: number
+}
+
+export interface RestoredDocument {
+  document: OpenedDocument
+  recoveredText: string
+  diskChanged: boolean
+}
+
+export interface RestoredWorkspace {
+  project: Omit<Project, 'main'> | null
+  documents: RestoredDocument[]
+}
+
 export interface Failure {
   code: string
   message: string
@@ -109,6 +131,13 @@ export const desktop = {
   save: (id: number, revision: number, text: string) =>
     invoke<number>('save_document', { id, revision, text }),
   close: (id: number) => invoke<void>('close_document', { id }),
+  saveRecoveryDraft: (id: number, revision: number, text: string) =>
+    invoke<void>('save_recovery_draft', { id, revision, text }),
+  listRecovery: () => invoke<RecoveryDraft[]>('list_recovery_drafts'),
+  restoreRecovery: (current: number | null, ids: string[]) =>
+    invoke<RestoredWorkspace>('restore_recovery', { current, ids }),
+  discardRecovery: (ids: string[]) => invoke<void>('discard_recovery', { ids }),
+  exportRecovery: (id: string) => invoke<boolean>('export_recovery_draft', { id }),
   quit: () => getCurrentWindow().destroy(),
   onQuit: async (request: () => void) => {
     if (!isTauri()) throw new Error('Open TeXCraft Studio in the desktop app to work with local files.')

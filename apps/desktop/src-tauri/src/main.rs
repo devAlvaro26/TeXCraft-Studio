@@ -2,13 +2,15 @@
 
 mod build;
 mod project;
+mod recovery;
 mod session;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use session::{Failure, OpenedDocument, Session, navigation};
+use recovery::RecoverySummary;
+use session::{Failure, OpenedDocument, RestoredWorkspace, Session, navigation};
 use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -151,6 +153,75 @@ async fn close_document(state: State<'_, Workspace>, id: u32) -> Result<(), Fail
 }
 
 #[tauri::command]
+async fn save_recovery_draft(
+    state: State<'_, Workspace>,
+    id: u32,
+    revision: u64,
+    text: String,
+) -> Result<(), Failure> {
+    run_io(&state, move |session| {
+        session.save_recovery_draft(id, revision, &text)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_recovery_drafts(
+    state: State<'_, Workspace>,
+) -> Result<Vec<RecoverySummary>, Failure> {
+    run_io(&state, |session| session.list_recovery()).await
+}
+
+#[tauri::command]
+async fn restore_recovery(
+    state: State<'_, Workspace>,
+    current: Option<u32>,
+    ids: Vec<String>,
+) -> Result<RestoredWorkspace, Failure> {
+    run_io(&state, move |session| {
+        session.restore_recovery(current, &ids)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn discard_recovery(state: State<'_, Workspace>, ids: Vec<String>) -> Result<(), Failure> {
+    run_io(&state, move |session| session.discard_recovery(&ids)).await
+}
+
+#[tauri::command]
+async fn export_recovery_draft(
+    window: WebviewWindow,
+    state: State<'_, Workspace>,
+    id: String,
+) -> Result<bool, Failure> {
+    let lookup_id = id.clone();
+    let name = run_io(&state, move |session| {
+        session.recovery_entry_name(&lookup_id)
+    })
+    .await?;
+    let selection = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Save recovery copy to a new file")
+        .set_file_name(&name)
+        .add_filter("LaTeX source files", &["tex", "ltx", "bib", "sty", "cls"])
+        .blocking_save_file();
+    let Some(selection) = selection else {
+        return Ok(false);
+    };
+    let destination = selection
+        .into_path()
+        .map_err(|_| Failure::new("path", "Choose a local file."))?;
+    run_io(&state, move |session| {
+        session.export_recovery(&id, &destination)?;
+        Ok(true)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn start_build(
     state: State<'_, Workspace>,
     workspace: u32,
@@ -249,6 +320,14 @@ fn main() {
     tauri::Builder::default()
         .manage(Workspace::default())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_local_data_dir()
+                && let Ok(mut session) = app.state::<Workspace>().lock()
+            {
+                session.set_recovery_dir(dir.join("recovery"));
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed)
                 && let Ok(mut session) = window.state::<Workspace>().lock()
@@ -271,10 +350,46 @@ fn main() {
             open_example,
             save_document,
             reload_document,
-            close_document
+            close_document,
+            save_recovery_draft,
+            list_recovery_drafts,
+            restore_recovery,
+            discard_recovery,
+            export_recovery_draft
         ])
         .run(tauri::generate_context!())
         .expect("TeXCraft Studio could not start.");
+}
+
+#[test]
+fn desktop_permissions_and_csp_remain_minimal() {
+    let capability: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    let mut permissions: Vec<_> = capability["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    permissions.sort();
+    assert_eq!(
+        permissions,
+        vec![
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:window:allow-destroy",
+        ]
+    );
+
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(config["app"]["windows"][0]["dragDropEnabled"], false);
+    let csp = config["app"]["security"]["csp"].as_str().unwrap();
+    for directive in ["default-src 'self'", "object-src 'none'", "base-uri 'none'"] {
+        assert!(csp.contains(directive), "{csp}");
+    }
+    assert!(!csp.contains("unsafe-eval"), "{csp}");
 }
 
 #[test]

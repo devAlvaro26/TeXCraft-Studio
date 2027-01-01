@@ -127,6 +127,14 @@ kbd {
 .project-name span { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .toolbar .button { flex: none }
 .example { margin-top: 15px; color: var(--accent); padding-inline: 12px }
+.recovery-banner {
+  margin-top: 10px;
+  padding: 6px 14px;
+  border: 1px solid var(--accent);
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 600;
+}
 .workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -293,6 +301,30 @@ dialog {
   border-radius: 13px;
   box-shadow: 0 15px 65px #0f272c22;
 }
+dialog.wide-dialog { width: min(540px, 93vw) }
+.recovery-list { display: grid; gap: 10px; margin-top: 16px; max-height: 45vh; overflow-y: auto }
+.recovery-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sidebar);
+}
+.recovery-meta { display: grid; gap: 3px; min-width: 0; flex: 1 1 220px }
+.recovery-meta strong { overflow-wrap: anywhere }
+.recovery-meta span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere }
+.recovery-badge { display: inline-block; width: fit-content; font-weight: 600; margin-top: 2px }
+.recovery-badge.warning { color: var(--warning) }
+.recovery-badge.danger { color: var(--danger) }
+.recovery-actions { display: flex; gap: 6px; flex: none }
+.about-licenses { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px }
+.about-licenses h2 { font-size: 14px; margin: 0 0 8px }
+.about-licenses ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; color: var(--muted) }
+.about-licenses code { font-family: var(--mono); font-size: 12px; color: var(--ink) }
 dialog:modal { overscroll-behavior: contain }
 dialog::backdrop { background: #0b1c2a61; overflow: hidden; overscroll-behavior: contain }
 .dialog-icon { padding: 9px; display: inline-flex; background: var(--selected); color: var(--accent); border-radius: 9px; margin-bottom: 16px }
@@ -321,8 +353,9 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
 }
 @media (max-width: 560px) {
   .brand span, .toolbar .button span, .encoding, .language, .divider { display: none }
-  .toolbar { gap: 4px; padding-inline: 8px }
-  .toolbar .button { padding-inline: 7px }
+  .toolbar { gap: 3px; padding-inline: 6px }
+  .toolbar .button { padding-inline: 6px }
+  .toolbar .icon { min-width: 28px }
   .compile { min-width: 0 }
   .engine-select { padding-inline: 5px; font-size: 13px }
   .workbench.expanded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 34%) minmax(0, 1fr) }

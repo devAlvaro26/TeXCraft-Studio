@@ -95,6 +95,14 @@ Progress uses a labeled indeterminate indicator and a status message. The log op
 
 The Windows release passed this check in WebView2 at 125% system scaling. Chrome tests also covered a delayed Save all, duplicate names, and keyboard navigation through eleven tabs in a narrow window.
 
+#### Crash recovery check
+
+1. Open a disposable project copy, open two tabs, and edit both without saving. Wait two seconds so the recovery backups are written.
+2. Terminate the desktop process without closing cleanly, then relaunch TeXCraft Studio. Confirm the **Recover unsaved changes** dialog opens automatically and lists the project and both files.
+3. Press `Esc` to dismiss the dialog and verify the Welcome screen shows **Recover unsaved changes**. Reopen the dialog and choose **Restore**.
+4. Confirm both tabs open as **Unsaved changes**, the files on disk remain unchanged, `Ctrl+Z` reverts to the disk text, and compiling still prompts for workspace trust.
+5. Modify one file externally before restoring and confirm the warning banner offers **Reload from disk**. Test **Save copy** on a draft whose original file was deleted, verify **Discard** removes a backup cleanly, and open **About TeXCraft Studio** in the toolbar to inspect the GPL-3.0 and component license notices.
+
 #### Standalone document check
 
 1. Launch the [Windows build](../README.md#get-started). Use a temporary copy of the example with a UTF-8 BOM, CRLF line endings, spaces, and a Unicode path.
@@ -129,7 +137,8 @@ SyncTeX positions can be approximate near floating figures. In the illustrated r
 
 | Situation | UI behavior |
 | --- | --- |
-| No project open | Offer keyboard and mouse access to opening a folder or document |
+| No project open | Offer keyboard and mouse access to opening a folder or document, plus a recovery button if crash backups exist |
+| Recovery backups available | Prompt on startup to restore unsaved edits without modifying disk files, save a copy of missing originals, or discard backups |
 | No build yet | Keep the editor usable and show how to generate a preview |
 | Document changed | Mark the unsaved tab and indicate when the PDF shows an older revision |
 | Engine changed since build | Note the engine change in the build summary while keeping the current PDF and SyncTeX map paired until you rebuild |

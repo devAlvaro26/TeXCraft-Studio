@@ -1,7 +1,8 @@
 pub mod navigation;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use texcraft_core::{Engine, LineEnding};
@@ -9,6 +10,22 @@ use texcraft_io::{DocumentFile, FileError};
 
 use crate::build::{Attempt, Builds, Job, Report};
 use crate::project::{OpenedProject, Project};
+use crate::recovery::{RecoveryStore, RecoverySummary, sha256_hex};
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredDocument {
+    pub document: OpenedDocument,
+    pub recovered_text: String,
+    pub disk_changed: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredWorkspace {
+    pub project: Option<OpenedProject>,
+    pub documents: Vec<RestoredDocument>,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,12 +86,30 @@ struct OpenFile {
 pub struct Session {
     pub builds: Builds,
     navigation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    recovery: Option<RecoveryStore>,
     next_id: u32,
     project: Option<Project>,
     documents: BTreeMap<u32, OpenFile>,
 }
 
 impl Session {
+    pub fn set_recovery_dir(&mut self, dir: PathBuf) {
+        self.recovery = Some(RecoveryStore::new(dir));
+    }
+
+    fn clear_recovery(&self, path: &Path) {
+        if let Some(store) = &self.recovery {
+            store.clear_path(path);
+        }
+    }
+
+    fn clear_open_recovery(&self) {
+        if let Some(store) = &self.recovery {
+            for open in self.documents.values() {
+                store.clear_path(open.file.path());
+            }
+        }
+    }
     fn allocate(&mut self) -> Result<u32, Failure> {
         self.next_id = self.next_id.checked_add(1).ok_or_else(Failure::stale)?;
         Ok(self.next_id)
@@ -100,6 +135,7 @@ impl Session {
         self.check(current)?;
         self.builds.idle()?;
         let (project, opened) = Project::scan(self.allocate()?, folder)?;
+        self.clear_open_recovery();
         self.cancel_navigation();
         self.builds.reset(false);
         self.project = Some(project);
@@ -150,6 +186,7 @@ impl Session {
     pub fn close_project(&mut self, project_id: u32) -> Result<(), Failure> {
         self.project(project_id)?;
         self.builds.idle()?;
+        self.clear_open_recovery();
         self.cancel_navigation();
         self.builds.reset(false);
         self.documents.clear();
@@ -161,6 +198,13 @@ impl Session {
         self.check(current)?;
         self.builds.idle()?;
         let opened = self.read(path, None)?;
+        if let Some(store) = &self.recovery {
+            for (&id, open) in &self.documents {
+                if id != opened.id {
+                    store.clear_path(open.file.path());
+                }
+            }
+        }
         self.builds.reset(false);
         self.documents.retain(|id, _| *id == opened.id);
         self.project = None;
@@ -209,6 +253,7 @@ impl Session {
         let old = self.checked_file(id)?;
         let path = old.file.path().to_owned();
         let opened = self.read(&path, old.entry)?;
+        self.clear_recovery(&path);
         self.builds.invalidate();
         if self.project.is_none() {
             self.builds.reset(false);
@@ -226,7 +271,10 @@ impl Session {
             return Err(Failure::stale());
         }
         file.set_text(text).map_err(FileError::Format)?;
-        Ok(file.save()?)
+        let saved = file.save()?;
+        let path = file.path().to_owned();
+        self.clear_recovery(&path);
+        Ok(saved)
     }
 
     pub fn close(&mut self, id: u32) -> Result<(), Failure> {
@@ -236,8 +284,152 @@ impl Session {
             self.builds.reset(false);
         }
         self.cancel_navigation();
-        self.documents.remove(&id).ok_or_else(Failure::stale)?;
+        let removed = self.documents.remove(&id).ok_or_else(Failure::stale)?;
+        self.clear_recovery(removed.file.path());
         Ok(())
+    }
+
+    pub fn save_recovery_draft(&self, id: u32, revision: u64, text: &str) -> Result<(), Failure> {
+        let Some(store) = &self.recovery else {
+            return Ok(());
+        };
+        let open = self.checked_file(id)?;
+        // Ignore a debounced draft whose base revision was already superseded by a save.
+        if open.file.saved_revision() != revision {
+            return Ok(());
+        }
+        let path = open.file.path();
+        let project_root = self.project.as_ref().map(|project| project.root.as_path());
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let display_path = match (
+            project_root,
+            path.strip_prefix(project_root.unwrap_or(path)),
+        ) {
+            (Some(_), Ok(relative)) => relative
+                .iter()
+                .map(|part| part.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+            _ => path.display().to_string(),
+        };
+        store.save_draft(
+            path,
+            project_root,
+            name,
+            display_path,
+            open.file.document().text(),
+            text,
+        )
+    }
+
+    pub fn list_recovery(&self) -> Result<Vec<RecoverySummary>, Failure> {
+        match &self.recovery {
+            Some(store) => store.list(),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn discard_recovery(&self, ids: &[String]) -> Result<(), Failure> {
+        match &self.recovery {
+            Some(store) => store.discard(ids),
+            None => Ok(()),
+        }
+    }
+
+    pub fn recovery_entry_name(&self, id: &str) -> Result<String, Failure> {
+        let store = self.recovery.as_ref().ok_or_else(Failure::stale)?;
+        Ok(store.read_entry(id)?.name)
+    }
+
+    pub fn export_recovery(&self, id: &str, destination: &Path) -> Result<(), Failure> {
+        let store = self.recovery.as_ref().ok_or_else(Failure::stale)?;
+        store.export(id, destination)
+    }
+
+    pub fn restore_recovery(
+        &mut self,
+        current: Option<u32>,
+        ids: &[String],
+    ) -> Result<RestoredWorkspace, Failure> {
+        self.check(current)?;
+        self.builds.idle()?;
+        if ids.is_empty() {
+            return Err(Failure::stale());
+        }
+        let store = self.recovery.as_ref().ok_or_else(Failure::stale)?.clone();
+        let mut entries = Vec::with_capacity(ids.len());
+        for id in ids {
+            entries.push(store.read_entry(id)?);
+        }
+
+        let shared_project = entries[0].project_root.clone().filter(|root| {
+            entries
+                .iter()
+                .all(|entry| entry.project_root.as_ref() == Some(root))
+                && fs::symlink_metadata(root)
+                    .is_ok_and(|meta| meta.is_dir() && !crate::project::is_link(&meta))
+        });
+
+        if let Some(root) = shared_project {
+            let (project, opened_project) = Project::scan(self.allocate()?, &root)?;
+            let mut indices = Vec::with_capacity(entries.len());
+            for entry in &entries {
+                let idx = project.entry_for(&entry.path).ok_or_else(|| {
+                    Failure::new(
+                        "recovery",
+                        format!(
+                            "Could not find {} in {}. Export a recovery copy or discard the backup.",
+                            entry.display_path, opened_project.name
+                        ),
+                    )
+                })?;
+                if !indices.iter().any(|&(existing, _)| existing == idx) {
+                    indices.push((idx, entry));
+                }
+            }
+            self.clear_open_recovery();
+            self.cancel_navigation();
+            self.builds.reset(false);
+            self.project = Some(project);
+            self.documents.clear();
+            let project_id = opened_project.id;
+            let mut documents = Vec::with_capacity(indices.len());
+            for (idx, entry) in indices {
+                let document = self.open_entry(project_id, idx)?;
+                let disk_changed = sha256_hex(document.text.as_bytes()) != entry.base_sha256;
+                documents.push(RestoredDocument {
+                    document,
+                    recovered_text: entry.text.clone(),
+                    disk_changed,
+                });
+            }
+            Ok(RestoredWorkspace {
+                project: Some(opened_project),
+                documents,
+            })
+        } else {
+            if entries.len() != 1 {
+                return Err(Failure::new(
+                    "recovery",
+                    "Restore one standalone document at a time.",
+                ));
+            }
+            let entry = &entries[0];
+            let document = self.open(current, &entry.path)?;
+            let disk_changed = sha256_hex(document.text.as_bytes()) != entry.base_sha256;
+            Ok(RestoredWorkspace {
+                project: None,
+                documents: vec![RestoredDocument {
+                    document,
+                    recovered_text: entry.text.clone(),
+                    disk_changed,
+                }],
+            })
+        }
     }
 
     pub fn finish_build(&mut self, job: &Job, attempt: Attempt) -> Result<Report, Failure> {
@@ -429,6 +621,111 @@ mod tests {
         assert!(project.files[0].main_eligible);
         let doc = session.open_entry(project.id, 0).unwrap();
         assert_eq!(doc.name, "Chapter α.TeX");
+    }
+
+    #[test]
+    fn crash_recovery_restores_standalone_and_project_tabs_without_overwriting_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery_dir = dir.path().join("app-data/recovery");
+        let root = dir.path().join("Thesis α");
+        fs::create_dir_all(root.join("parts")).unwrap();
+        let main_path = root.join("main.tex");
+        let chapter_path = root.join("parts/data.tex");
+        fs::write(&main_path, "Main on disk\n").unwrap();
+        fs::write(&chapter_path, "Chapter on disk\n").unwrap();
+
+        // Session 1 edits two project tabs and crashes before saving.
+        let mut s1 = Session::default();
+        s1.set_recovery_dir(recovery_dir.clone());
+        let project = s1.open_project(None, &root).unwrap();
+        let main = s1.open_entry(project.id, 0).unwrap();
+        let chapter = s1.open_entry(project.id, 1).unwrap();
+        s1.save_recovery_draft(main.id, main.revision, "Recovered main\n")
+            .unwrap();
+        s1.save_recovery_draft(chapter.id, chapter.revision, "Recovered chapter\n")
+            .unwrap();
+        drop(s1);
+
+        // Original files on disk remain completely untouched.
+        assert_eq!(fs::read_to_string(&main_path).unwrap(), "Main on disk\n");
+        assert_eq!(
+            fs::read_to_string(&chapter_path).unwrap(),
+            "Chapter on disk\n"
+        );
+
+        // External edit to chapter while app was closed.
+        fs::write(&chapter_path, "Edited elsewhere\n").unwrap();
+
+        // Session 2 starts up, finds both drafts, and restores them without trusting builds.
+        let mut s2 = Session::default();
+        s2.set_recovery_dir(recovery_dir.clone());
+        let drafts = s2.list_recovery().unwrap();
+        assert_eq!(drafts.len(), 2);
+        let ids: Vec<_> = drafts.iter().map(|d| d.id.clone()).collect();
+        let restored = s2.restore_recovery(None, &ids).unwrap();
+        assert!(restored.project.is_some());
+        assert_eq!(restored.documents.len(), 2);
+        let restored_chapter = restored
+            .documents
+            .iter()
+            .find(|doc| doc.document.name == "data.tex")
+            .unwrap();
+        assert_eq!(restored_chapter.recovered_text, "Recovered chapter\n");
+        assert!(restored_chapter.disk_changed);
+        assert_eq!(
+            fs::read_to_string(&chapter_path).unwrap(),
+            "Edited elsewhere\n"
+        );
+
+        // Saving the restored main tab clears only its recovery file; stale draft is ignored.
+        let restored_main = restored
+            .documents
+            .iter()
+            .find(|doc| doc.document.name == "main.tex")
+            .unwrap();
+        let new_rev = s2
+            .save(
+                restored_main.document.id,
+                restored_main.document.revision,
+                &restored_main.recovered_text,
+            )
+            .unwrap();
+        assert!(new_rev > restored_main.document.revision);
+        s2.save_recovery_draft(
+            restored_main.document.id,
+            restored_main.document.revision,
+            "Stale draft\n",
+        )
+        .unwrap();
+        assert_eq!(s2.list_recovery().unwrap().len(), 1);
+
+        // Cleanly closing the project removes remaining recovery files.
+        s2.close_project(restored.project.unwrap().id).unwrap();
+        assert!(s2.list_recovery().unwrap().is_empty());
+
+        // Standalone crash recovery also works end-to-end.
+        let standalone_path = dir.path().join("notes.tex");
+        fs::write(&standalone_path, "Saved note\n").unwrap();
+        let mut s3 = Session::default();
+        s3.set_recovery_dir(recovery_dir.clone());
+        let doc = s3.open(None, &standalone_path).unwrap();
+        s3.save_recovery_draft(doc.id, doc.revision, "Recovered note\n")
+            .unwrap();
+        drop(s3);
+
+        let mut s4 = Session::default();
+        s4.set_recovery_dir(recovery_dir);
+        let drafts = s4.list_recovery().unwrap();
+        assert_eq!(drafts.len(), 1);
+        let restored = s4.restore_recovery(None, &[drafts[0].id.clone()]).unwrap();
+        assert!(restored.project.is_none());
+        assert_eq!(restored.documents.len(), 1);
+        assert_eq!(restored.documents[0].recovered_text, "Recovered note\n");
+        assert!(!restored.documents[0].disk_changed);
+        assert_eq!(
+            fs::read_to_string(&standalone_path).unwrap(),
+            "Saved note\n"
+        );
     }
 
     #[cfg(unix)]

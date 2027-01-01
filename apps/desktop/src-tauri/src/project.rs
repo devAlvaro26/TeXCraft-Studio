@@ -15,7 +15,7 @@ pub struct Project {
 #[derive(Debug, Serialize)]
 pub struct OpenedProject {
     pub id: u32,
-    name: String,
+    pub name: String,
     pub files: Vec<Source>,
 }
 

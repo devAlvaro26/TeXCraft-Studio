@@ -99,6 +99,10 @@ jobs:
           installer="${installers[0]}"
           sha256sum --binary "$installer" | cmp - "$installer.sha256"
 
-          gh release create --verify-tag --generate-notes \
-            --title "TeXCraft Studio $GITHUB_REF_NAME" \
+          flags=(--verify-tag --generate-notes --title "TeXCraft Studio $GITHUB_REF_NAME")
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+
+          gh release create "${flags[@]}" \
             -- "$GITHUB_REF_NAME" "$installer" "$installer.sha256"

@@ -23,11 +23,17 @@ export class DocumentTab {
   private view!: EditorView
   private saved!: Text
   private timer?: ReturnType<typeof setTimeout>
+  private draftTimer?: ReturnType<typeof setTimeout>
   private suggestions?: CompletionResult
   private completionReady = false
   private wrapping = new Compartment()
 
-  constructor(file: OpenedDocument, private edited: () => void) {
+  constructor(
+    file: OpenedDocument,
+    private edited: () => void,
+    private onDraft?: (tab: DocumentTab) => void,
+    private recovered?: string,
+  ) {
     this.file = file
     this.language = /\.bib$/i.test(file.name) ? 'BibTeX' : 'LaTeX'
   }
@@ -47,18 +53,28 @@ export class DocumentTab {
         this.dirty = !state.doc.eq(this.saved)
         clearTimeout(this.timer)
         this.timer = setTimeout(() => { this.entries = outline(state.doc, this.language) }, 200)
+        clearTimeout(this.draftTimer)
+        if (this.onDraft) {
+          this.draftTimer = setTimeout(() => { this.onDraft?.(this) }, 1200)
+        }
       }
     })
     this.saved = this.view.state.doc
-    this.entries = outline(this.saved, this.language)
+    if (this.recovered !== undefined && this.recovered !== this.file.text) {
+      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: this.recovered } })
+      this.recovered = undefined
+    }
+    this.entries = outline(this.view.state.doc, this.language)
     return () => {
       clearTimeout(this.timer)
+      clearTimeout(this.draftTimer)
       this.view.destroy()
     }
   }
 
   snapshot() { return this.view.state.doc }
   acknowledge(snapshot: Text) {
+    clearTimeout(this.draftTimer)
     this.saved = snapshot
     this.dirty = !this.view.state.doc.eq(snapshot)
   }
