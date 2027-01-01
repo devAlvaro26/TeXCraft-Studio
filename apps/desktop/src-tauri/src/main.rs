@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use session::{Failure, OpenedDocument, Session};
+use session::{Failure, OpenedDocument, Session, navigation};
 use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -186,6 +186,25 @@ async fn cancel_build(state: State<'_, Workspace>, build_id: u32) -> Result<(), 
 }
 
 #[tauri::command]
+async fn navigate(
+    state: State<'_, Workspace>,
+    workspace: u32,
+    request: navigation::Request,
+) -> Result<navigation::Destination, Failure> {
+    let task = run_io(&state, move |session| session.navigate(workspace, request)).await?;
+    let shared = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let hit = task.run()?;
+        shared
+            .lock()
+            .map_err(|_| Failure::stale())?
+            .destination(&task, hit)
+    })
+    .await
+    .map_err(|_| Failure::new("worker", "Navigation was interrupted."))?
+}
+
+#[tauri::command]
 async fn read_preview(
     state: State<'_, Workspace>,
     pdf_id: u32,
@@ -233,12 +252,14 @@ fn main() {
             if matches!(event, tauri::WindowEvent::Destroyed)
                 && let Ok(mut session) = window.state::<Workspace>().lock()
             {
+                session.cancel_navigation();
                 session.builds.shutdown();
             }
         })
         .invoke_handler(tauri::generate_handler![
             start_build,
             cancel_build,
+            navigate,
             read_preview,
             export_pdf,
             open_document,

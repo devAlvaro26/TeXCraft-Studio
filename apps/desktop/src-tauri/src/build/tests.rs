@@ -127,6 +127,9 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
                 true,
             )
             .unwrap();
+        if id == 2 {
+            builds.invalidate();
+        }
         let directory = tempfile::tempdir().unwrap();
         let pdf = directory.path().join("main.pdf");
         fs::write(&pdf, b"%PDF-1.7").unwrap();
@@ -141,6 +144,7 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
                 None,
             )
             .unwrap();
+        assert_eq!(builds.current_output(id).is_ok(), id == 1);
         assert_eq!(builds.output(id).unwrap().preview().unwrap(), b"%PDF-1.7");
     }
     assert!(builds.output(1).is_err());

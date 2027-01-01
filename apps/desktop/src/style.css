@@ -384,3 +384,20 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
   .project-name span { display: none }
   .build-summary { padding-inline: 8px; gap: 2px }
 }
+.label-actions { display: grid; gap: 4px }
+.label-actions button { padding: 8px 10px; justify-content: space-between; color: var(--accent) }
+.editor-host .cm-tooltip-autocomplete {
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  font: 14px/1.6 var(--mono);
+}
+.editor-host .cm-tooltip-autocomplete ul li { padding: 3px 8px }
+.editor-host .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--selected); color: var(--accent) }
+@container (max-width: 380px) {
+  .source .file-tab > svg { display: none }
+  .source .editor-tools { padding-inline: 3px; gap: 0 }
+  .source .editor-tools .icon { min-width: 27px }
+}

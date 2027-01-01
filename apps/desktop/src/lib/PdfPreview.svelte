@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
-  import { ChevronLeft, ChevronRight, Minus, Plus, Scaling } from '@lucide/svelte'
+  import { ChevronLeft, ChevronRight, Minus, Plus, RotateCw, Scaling } from '@lucide/svelte'
   import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
-  import { desktop, asFailure } from './desktop'
+  import { toPdf, toScreen } from './coordinates'
+  import { desktop, asFailure, type PdfPoint } from './desktop'
   import type { Size, paint } from './pdf'
 
   interface Preview {
@@ -11,9 +12,14 @@
     pdf: PDFDocumentProxy
     first: Size
     draw: typeof paint
+    size: typeof import('./pdf').pageSize
   }
 
-  let { pdfId, previous }: { pdfId: number, previous: boolean } = $props()
+  let { pdfId, previous, reverse }: {
+    pdfId: number, previous: boolean, reverse: (point: PdfPoint) => void
+  } = $props()
+  let rotation = $state(0)
+  let marker = $state<PdfPoint | null>(null)
   let container: HTMLDivElement
   let viewport: HTMLDivElement
   let width = $state(0)
@@ -33,6 +39,7 @@
   $effect(() => {
     const id = pdfId
     retry
+    marker = null
     error = ''
     let canceled = false
     let pending: PDFDocumentLoadingTask | undefined
@@ -46,7 +53,7 @@
       if (canceled) return
       const old = loaded
       measured = {}
-      loaded = { id, task: pending, pdf, first, draw: paint }
+      loaded = { id, task: pending, pdf, first, draw: paint, size: pageSize }
       pending = undefined
       await tick()
       await old?.task.destroy()
@@ -74,10 +81,13 @@
     if (loaded && width > 0) {
       for (let number = 1; number <= count; number++) {
         const size = measured[number] ?? loaded.first
-        const scale = zoom === null ? Math.max(1, width - gap * 2) / size.width : zoom * 96 / 72
-        const w = size.width * scale
-        const h = size.height * scale
-        pages.push({ number, top, scale, width: w, height: h })
+        const angle = (size.rotation + rotation) % 360
+        const across = angle % 180 ? size.height : size.width
+        const down = angle % 180 ? size.width : size.height
+        const scale = zoom === null ? Math.max(1, width - gap * 2) / across : zoom * 96 / 72
+        const w = across * scale
+        const h = down * scale
+        pages.push({ number, top, scale, width: w, height: h, rotation: angle })
         widest = Math.max(widest, w + gap * 2)
         top += h + gap
       }
@@ -93,7 +103,7 @@
 
   function record(number: number, size: Size) {
     const old = measured[number] ?? loaded?.first
-    if (size.width !== old?.width || size.height !== old.height) measured[number] = size
+    if (size.width !== old?.width || size.height !== old.height || size.rotation !== old.rotation) measured[number] = size
   }
 
   // Anchor the reading position to a page, including across fit-width changes and hidden panes.
@@ -125,6 +135,53 @@
     viewport.scrollLeft = reading.center * total - width / 2
     untrack(() => remember(anchor.number))
   })
+
+  const spot = $derived(marker && !outdated && layout.pages[marker.page - 1]
+    ? toScreen(layout.pages[marker.page - 1], marker) : null)
+
+  export async function reveal(point: PdfPoint, valid: () => boolean) {
+    const view = loaded
+    if (!view || outdated || point.page < 1 || point.page > count) return false
+    const size = view.size(await view.pdf.getPage(point.page))
+    if (loaded !== view || !valid()) return false
+    record(point.page, size)
+    // An editor-only view has just made this pane visible.
+    width = viewport.clientWidth
+    height = viewport.clientHeight
+    await tick()
+    const page = layout.pages[point.page - 1]
+    if (!page || loaded !== view || outdated || !valid()) return false
+    const { x, y } = toScreen(page, point)
+    if (x < 0 || y < 0 || x > page.width || y > page.height) return false
+    marker = point
+    viewport.scrollTop = page.top + Math.max(-gap, y - height / 2)
+    const targetX = (layout.width - page.width) / 2 + x
+    const centered = (layout.width - width) / 2
+    viewport.scrollLeft = Math.min(targetX - 24, Math.max(centered, targetX - width + 24))
+    remember(point.page)
+    focus()
+    return true
+  }
+
+  export function currentPoint() {
+    if (!current || outdated) return
+    const left = viewport.scrollLeft - (layout.width - current.width) / 2
+    if (spot && marker?.page === current.number && spot.x >= left && spot.x <= left + width
+        && current.top + spot.y >= scroll && current.top + spot.y <= scroll + height) return marker
+    return toPdf(current, left + width / 2,
+      scroll + height / 2 - current.top)
+  }
+
+  function locate(event: PointerEvent) {
+    if (!event.ctrlKey || event.button !== 0 || outdated || !(event.target instanceof Element)) return
+    const node = event.target.closest<HTMLElement>('.sheet')
+    if (!node) return
+    const page = layout.pages[Number(node.dataset.page) - 1]
+    if (!page) return
+    event.preventDefault()
+    const rect = node.getBoundingClientRect()
+    reverse(toPdf(page, event.clientX - rect.left, event.clientY - rect.top))
+  }
 
   function go(number: number) {
     const page = layout.pages[number - 1]
@@ -161,6 +218,8 @@
       onclick={() => changeZoom(10)}><Plus size={16}/></button>
     <button class="icon" title="Fit to width" aria-label="Fit to width" aria-pressed={zoom === null}
       onclick={() => zoom = null}><Scaling size={16}/></button>
+    <button class="icon" title={'Rotate clockwise (' + rotation + '°)'} aria-label="Rotate clockwise"
+      disabled={!current} onclick={() => rotation = (rotation + 90) % 360}><RotateCw size={16}/></button>
   </div>
   {#if error}
     <div class="preview-error" role="alert">{error}<button onclick={() => retry++}>Retry</button></div>
@@ -170,13 +229,22 @@
   {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (F6 and keyboard scrolling need a focusable viewport.) -->
   <div class="pdf-scroll" bind:this={viewport} bind:clientWidth={width} bind:clientHeight={height}
-    role="region" aria-label="PDF preview" tabindex="0" onscroll={() => remember()}>
+    role="region" aria-label="PDF preview" tabindex="0" onpointerdown={locate}
+    title="Ctrl+click to go to source. Ctrl+J uses the highlighted point or the center of the page." onscroll={() => remember()}>
     <div class="sheets" style:width={layout.width + 'px'} style:height={layout.height + 'px'}>
       {#if loaded}
         {#each nearby as page (page.number)}
-          <div class="sheet" role="group" aria-label={'Page ' + page.number}
-            style:top={page.top + 'px'} style:width={page.width + 'px'} style:height={page.height + 'px'}
-            {@attach node => loaded?.draw(node, loaded.pdf.getPage(page.number), page.scale, size => record(page.number, size))}>
+          <div class="sheet" data-page={page.number} role="group" aria-label={'Page ' + page.number}
+            style:top={page.top + 'px'} style:width={page.width + 'px'} style:height={page.height + 'px'}>
+            <div class="page-content"
+              style:width={(page.rotation % 180 ? page.height : page.width) + 'px'}
+              style:height={(page.rotation % 180 ? page.width : page.height) + 'px'}
+              style:transform={'translate(-50%, -50%) rotate(' + page.rotation + 'deg)'}
+              {@attach node => loaded?.draw(node, loaded.pdf.getPage(page.number), page.scale, size => record(page.number, size))}>
+            </div>
+            {#if spot && marker?.page === page.number}
+              <span class="sync-point" role="img" aria-label="Source position" style:left={spot.x + 'px'} style:top={spot.y + 'px'}></span>
+            {/if}
           </div>
         {/each}
       {/if}
@@ -185,11 +253,16 @@
 </div>
 
 <style>
-  .pdf { position: relative; display: flex; flex-direction: column; height: 100%; font-size: 13px }
+  .pdf { container-type: inline-size; position: relative; display: flex; flex-direction: column; height: 100%; font-size: 13px }
   .pdf-tools {
     display: flex; align-items: center; gap: 3px; flex: none; min-height: 46px; padding-inline: 10px;
     border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; color: var(--muted);
     overflow: auto;
+  }
+  @container (max-width: 380px) {
+    .pdf .pdf-tools { gap: 1px; padding-inline: 3px }
+    .pdf-tools .icon { min-width: 26px }
+    .pdf-tools input { width: 35px }
   }
   .pdf-tools > span { white-space: nowrap }
   .zoom { min-width: 39px; text-align: center; color: var(--ink); font-weight: 600 }
@@ -213,6 +286,11 @@
   .sheet {
     position: absolute; inset-inline: 0; margin-inline: auto; background: white; color: #192b35;
     box-shadow: 0 1px 5px #142b3830; overflow: clip; color-scheme: only light;
+  }
+  .page-content { position: absolute; top: 50%; left: 50% }
+  .sync-point {
+    pointer-events: none; position: absolute; transform: translate(-50%, -50%); border-radius: 50%;
+    width: 22px; height: 22px; background: #15a88742; border: 2px solid #096859; box-shadow: 0 0 0 3px #ffffffc9;
   }
   .sheet :global(canvas) { width: 100%; height: 100%; display: block }
   /* PDF.js supplies glyph positions and font metrics in the text layer. */

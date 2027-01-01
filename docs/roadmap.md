@@ -10,8 +10,8 @@
 | H1.3 · Complete | Projects with multiple source files | Select a folder and main file, open a chapter, and switch tabs without losing the selection or undo history |
 | H2.1 · Complete | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
 | H2.2 · Complete | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
-| H3 · Next | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
-| H4 | Scientific documents and build profiles | Test TeX Live, BibTeX, Biber, indexes, images, engine-specific fonts, and incremental caching with real documents |
+| H3 · Complete | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
+| H4 · Next | Scientific documents and build profiles | Test TeX Live, BibTeX, Biber, indexes, images, engine-specific fonts, and incremental caching with real documents |
 | H5 | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
 
 ## H1.1 in three small changes
@@ -40,7 +40,7 @@ The [Windows build check](interface.md#build-check) passed with MiKTeX 26.5, pdf
 
 The [preview check](interface.md#preview-check) passed in the Windows release executable with WebView2 at 125% scaling, MiKTeX 26.5, pdfLaTeX, and latexmk 4.90. The locally bundled PDF.js worker rendered the edited formula and the reference to Section 1. Selecting the error in `parts/data.tex` focused line 2. After repair, the preview showed the new text at 72% zoom with both scroll positions preserved. Cancellation kept the last successful PDF readable. Locking the chapter blocked the save and preserved both the unsaved edit and the previous PDF. A separate launch without Perl showed setup guidance and a retry action.
 
-The Chrome suite uses a real three-page PDF and simulated native commands. It checks page navigation at minimum zoom, keyboard resizing, narrow windows, delayed replies, failed preview loads, and reopening a closed chapter. SyncTeX and TexLab remain H3 work.
+The Chrome suite uses a real three-page PDF and simulated native commands. It checks page navigation at minimum zoom, keyboard resizing, narrow windows, delayed replies, failed preview loads, and reopening a closed chapter.
 
 ## H2 acceptance scenario
 
@@ -49,6 +49,12 @@ Work on a copy of the [reference fixture](../crates/texcraft-core/tests/fixtures
 The previous PDF should remain readable and display a “Previous PDF” label. Selecting the error should open line 2 of the included file. Fix the error, compile twice in quick succession, and check that only the latest revision appears.
 
 Repeat with Perl unavailable, a locked file, and a cancellation during the build. The editor must preserve changes and remain responsive. Closing the project must leave no running processes or results that could appear in the next session.
+
+## H3 navigation and editing assistance
+
+The [navigation check](interface.md#navigation-check) passed in the Windows release executable with WebView2 at 125% scaling. TexLab 5.26.0 completed `sec:data` in an unsaved reference and opened the definition in the included chapter. With MiKTeX 26.5 and latexmk 4.90, SyncTeX matched chapter line 2 on page 2 at 72% zoom. Both the keyboard round trip and a reverse jump after clockwise rotation returned to the correct line.
+
+The Chrome suite checks all four orientations, narrow layouts, and stale responses. The [native integration tests](../apps/desktop/src-tauri/src/session/navigation/tests.rs) also exercise missing maps, UTF-16 positions, and unsaved chapter labels. Continuous background indexing, general-purpose completions, and additional desktop platforms remain unverified or outside this milestone.
 
 ## Long-term feature coverage
 
@@ -59,7 +65,7 @@ Track [TeXstudio editing features](https://texstudio-org.github.io/editing.html)
 | Editing | Highlighting, search, replace, indentation, and undo | Multiple cursors, folding, snippets, customizable shortcuts, and macros |
 | Structure | File tree and main document | Chapter outline, bookmarks, global search, and label refactoring |
 | Scientific writing | Errors, references, and citations | Spell checking, symbols, table and equation wizards, and templates |
-| PDF | Split view, page navigation, zoom, and text selection | Search, SyncTeX, and a separate viewer window |
+| PDF | Split view, page navigation, zoom, rotation, text selection, and SyncTeX | Search and a separate viewer window |
 | Builds | Reproducible profile and build log | Build on save, advanced profiles, indexes, and glossaries |
 
 ## Working with AI

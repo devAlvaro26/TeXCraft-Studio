@@ -8,7 +8,7 @@ use crate::project::Project;
 
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub(super) enum Target {
+pub(crate) enum Target {
     Project { entry: u32 },
     Standalone,
 }
@@ -21,17 +21,26 @@ pub(super) struct Diagnostic {
     pub target: Option<Target>,
 }
 
+impl Target {
+    pub fn resolve(
+        root: &Path,
+        main: &Path,
+        path: &Path,
+        project: Option<&Project>,
+    ) -> Option<Self> {
+        let path = source_path(root, main, path)?;
+        match project {
+            Some(project) => project
+                .entry_for(&path)
+                .map(|entry| Target::Project { entry }),
+            None => (path == main).then_some(Target::Standalone),
+        }
+    }
+}
+
 impl Diagnostic {
     pub fn resolve(error: FileDiagnostic, job: &Job, project: Option<&Project>) -> Self {
-        let target =
-            source_path(&job.root, &job.main, Path::new(&error.file)).and_then(
-                |path| match project {
-                    Some(project) => project
-                        .entry_for(&path)
-                        .map(|entry| Target::Project { entry }),
-                    None => (path == job.main).then_some(Target::Standalone),
-                },
-            );
+        let target = Target::resolve(&job.root, &job.main, Path::new(&error.file), project);
         Self {
             file: error.file,
             line: error.line.get(),

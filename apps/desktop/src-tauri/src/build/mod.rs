@@ -1,5 +1,7 @@
 mod diagnostic;
-mod process;
+pub(crate) mod process;
+pub(crate) mod synctex;
+pub(crate) use diagnostic::Target;
 #[cfg(test)]
 mod tests;
 
@@ -48,9 +50,11 @@ pub struct Report {
 }
 
 pub struct Output {
-    id: u32,
+    pub id: u32,
     _directory: TempDir,
     pub pdf: PathBuf,
+    pub root: PathBuf,
+    pub main: PathBuf,
 }
 
 impl Output {
@@ -120,6 +124,7 @@ pub struct Builds {
     last_pdf: Option<Arc<Output>>,
     last_failure: Option<TempDir>,
     trusted: bool,
+    current: bool,
 }
 
 impl Builds {
@@ -137,7 +142,22 @@ impl Builds {
         Ok(())
     }
 
+    pub fn invalidate(&mut self) {
+        self.current = false;
+    }
+
+    pub fn current_output(&self, id: u32) -> Result<Arc<Output>, Failure> {
+        if !self.current || self.running.is_some() {
+            return Err(Failure::new(
+                "synctex",
+                "Compile the current source before navigating.",
+            ));
+        }
+        self.output(id)
+    }
+
     pub fn reset(&mut self, keep_trust: bool) {
+        self.invalidate();
         self.trusted &= keep_trust;
         self.last_pdf = None;
         self.last_failure = None;
@@ -158,6 +178,8 @@ impl Builds {
             ));
         }
         validate_main(&main)?;
+        // A save during this build invalidates its map even if the build succeeds.
+        self.current = true;
         let canceled = Arc::new(AtomicBool::new(false));
         self.running = Some((id, canceled.clone()));
         self.trusted = true;
@@ -206,6 +228,8 @@ impl Builds {
             Ok(pdf) => {
                 let output = Output {
                     id,
+                    root: job.root.clone(),
+                    main: job.main.clone(),
                     _directory: directory.ok_or_else(Failure::stale)?,
                     pdf,
                 };
@@ -213,6 +237,7 @@ impl Builds {
                 ("success", "PDF ready".into())
             }
             Err(error) => {
+                self.invalidate();
                 self.last_failure = directory;
                 match error {
                     BuildError::Canceled => ("canceled", "Build canceled".into()),

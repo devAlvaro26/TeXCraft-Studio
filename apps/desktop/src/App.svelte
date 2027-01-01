@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { AlertTriangle, ArrowRight, BookOpen, FileText, Folder, FolderOpen, Keyboard, Moon, Play, Save, ShieldCheck, Square, Sun, X } from '@lucide/svelte'
   import Editor from './lib/Editor.svelte'
-  import { desktop, asFailure, type Diagnostic, type Failure, type Project } from './lib/desktop'
+  import { desktop, asFailure, type Diagnostic, type Failure, type LabelAction, type Navigation, type PdfPoint, type Project } from './lib/desktop'
   import { DocumentTab } from './lib/tab.svelte'
   import { Build } from './lib/build.svelte'
   import BuildPanel from './lib/BuildPanel.svelte'
@@ -26,6 +26,9 @@
     project && file.entry !== null ? project.files[file.entry].path : file.name))
   const workspace = $derived.by(() => project?.id ?? active?.file.id ?? null)
   const build = new Build()
+  let labelDialog: HTMLDialogElement
+  let approvedLabels: number | null = $state(null)
+  let navigationId = 0
   let trustDialog: HTMLDialogElement
   const target = $derived.by(() => project
     ? project.main === null ? '' : project.files[project.main].path
@@ -38,22 +41,31 @@
   const keys = [
     ['Open folder', 'Ctrl+Shift+O'], ['Open file', 'Ctrl+O'],
     ['Switch tabs', 'Ctrl+Page Up / Down'], ['Save all', 'Ctrl+Shift+S'],
-    ['Compile', 'Ctrl+Enter'],
+    ['Compile', 'Ctrl+Enter'], ['Source ↔ PDF', 'Ctrl+J'],
+    ['Complete label', 'Ctrl+Space'], ['Go to definition', 'F12'],
     ['Save', 'Ctrl+S'], ['Close document', 'Ctrl+W'],
     ['Undo', 'Ctrl+Z'], ['Redo', 'Ctrl+Y'], ['Find and replace', 'Ctrl+F'],
     ['Switch focus', 'F6'], ['Keyboard shortcuts', 'F1'],
   ]
 
   onMount(() => {
-    // CodeMirror also binds Ctrl+Enter. Handle Compile before its keymap.
-    function compileKey(event: KeyboardEvent) {
-      if (!event.ctrlKey || event.key !== 'Enter' || event.isComposing || !workspace) return
-      if (confirmation.open || shortcuts.open || trustDialog.open) return
+    // Handle application shortcuts before the editor's keymap.
+    function shortcut(event: KeyboardEvent) {
+      if (event.isComposing || event.altKey || event.shiftKey || !workspace || switching) return
+      if (confirmation.open || shortcuts.open || trustDialog.open || labelDialog.open) return
+      const key = event.key.toLowerCase()
+      let run: () => void
+      if (event.ctrlKey && key === 'enter') run = () => compile()
+      else if (event.ctrlKey && key === 'j' && editor?.pdfFocused()) run = () => sync(editor?.pdfPosition(), true)
+      else if (event.ctrlKey && key === 'j' && active) run = () => sync()
+      else if (active?.hasFocus() && event.ctrlKey && key === ' ') run = () => labels('complete')
+      else if (active?.hasFocus() && key === 'f12') run = () => labels('definition')
+      else return
       event.preventDefault()
       event.stopPropagation()
-      if (!event.repeat) compile()
+      if (!event.repeat) run()
     }
-    window.addEventListener('keydown', compileKey, true)
+    window.addEventListener('keydown', shortcut, true)
     let disposed = false
     const listening = desktop.onQuit(() => request('quit')).then(stop => {
       if (disposed) stop()
@@ -61,7 +73,7 @@
       return stop
     }).catch(reason => { failure = asFailure(reason) })
     return () => {
-      window.removeEventListener('keydown', compileKey, true)
+      window.removeEventListener('keydown', shortcut, true)
       disposed = true
       void listening.then(stop => stop?.())
     }
@@ -84,6 +96,7 @@
       return
     }
     failure = null
+    navigationId++
     active?.focus()
     build.start({
       workspace, main: project?.main ?? null, confirmed,
@@ -121,6 +134,7 @@
 
   async function select(tab: DocumentTab, focus = true) {
     failure = null
+    navigationId++
     active = tab
     editor?.revealSource()
     await tick()
@@ -130,6 +144,7 @@
   async function openEntry(entry: number, main = false) {
     if (!project || switching || saving || (main && build.busy)) return
     const folder = project
+    navigationId++
     switching = true
     failure = null
     try {
@@ -153,15 +168,78 @@
     }
   }
 
-  async function jump({ target, line }: Diagnostic) {
+  function sync(point?: PdfPoint, reverse = false) {
+    if (saving || switching || build.busy) return
+    const pdfId = build.report?.pdfId
+    if (!pdfId || build.stale || build.report?.status !== 'success') {
+      failure = { code: 'synctex', message: 'Compile the current source before navigating between the source and PDF.' }
+    } else if (point) {
+      void navigate({ ...point, kind: 'reverse', pdfId })
+    } else if (!reverse && active) {
+      void navigate({ kind: 'forward', pdfId, documentId: active.file.id, line: active.line })
+    }
+  }
+
+  function labels(action: LabelAction, confirmed = false) {
+    if (labelDialog.open) labelDialog.close()
+    if (!active || saving || switching || build.busy) return
+    active.focus()
+    if (action === 'complete' && !active.labelRange()) {
+      failure = { code: 'label', message: 'Place the cursor inside a reference such as \\ref{} to complete a label.' }
+      return
+    }
+    if (confirmed) approvedLabels = workspace
+    if (!build.trusted && approvedLabels !== workspace) {
+      labelDialog.showModal()
+      return
+    }
+    void navigate({
+      kind: 'labels', action, documentId: active.file.id, line: active.line, character: active.column - 1,
+      buffers: tabs.map(tab => [tab.file.id, tab.snapshot().toString()]), trust: true,
+    })
+  }
+
+  async function navigate(request: Navigation) {
+    if (!workspace) return
+    failure = null
+    const id = ++navigationId
+    const current = active
+    const bufferSet = tabs
+    const snapshots = tabs.map(tab => tab.snapshot())
+    const line = current?.line
+    const column = current?.column
+    const valid = () => id === navigationId && tabs === bufferSet && active === current
+      && current?.line === line && current?.column === column
+      && !switching && !saving && !build.busy && !document.querySelector('dialog[open]')
+      && tabs.every((tab, i) => tab.snapshot() === snapshots[i])
+    try {
+      const match = await desktop.navigate(workspace, request)
+      if (!valid()) return
+      if (match.kind === 'source') {
+        await jump(match)
+      } else if (match.kind === 'page') {
+        if (!await editor?.revealPoint(match, valid) && valid()) {
+          failure = { code: 'preview', message: 'The matching PDF page is unavailable. Wait for the preview to load and try again.' }
+        }
+      } else if (match.labels.length) {
+        await current?.suggest(match.labels, valid)
+      } else {
+        failure = { code: 'label', message: 'TexLab found no matching labels for this reference.' }
+      }
+    } catch (reason) {
+      if (valid()) failure = asFailure(reason)
+    }
+  }
+
+  async function jump({ target, line, character = 0 }: Pick<Diagnostic, 'line' | 'target'> & { character?: number }) {
     if (!target || switching || saving || build.busy) return
     failure = null
     const tab = target.kind === 'project' ? await openEntry(target.entry) : active
     if (!tab || active !== tab) return
     editor?.revealSource()
     await tick()
-    if (active === tab && !tab.goToLine(line)) {
-      failure = { code: 'line', message: 'This line is no longer in the document. Compile again to refresh the error.' }
+    if (active === tab && !tab.goToLine(line, character)) {
+      failure = { code: 'line', message: 'This line is no longer in the document. Try navigating again after updating the source.' }
     }
   }
 
@@ -208,6 +286,10 @@
 
   function request(action: Action) {
     if (switching || confirmation.open) return
+    if (labelDialog.open) {
+      labelDialog.close()
+      return
+    }
     if (trustDialog.open) {
       trustDialog.close()
       return
@@ -239,6 +321,7 @@
   }
 
   async function proceed(action: Action, targets: DocumentTab[] = []) {
+    navigationId++
     switching = true
     failure = null
     try {
@@ -296,7 +379,7 @@
       event.preventDefault()
       return
     }
-    if (!ready || switching || confirmation.open || shortcuts.open || trustDialog.open) return
+    if (!ready || switching || confirmation.open || shortcuts.open || trustDialog.open || labelDialog.open) return
     if (key === 'f1') shortcuts.showModal()
     else if (key === 'f6' && editor) editor.cycleFocus()
     else if (mod && !event.shiftKey && key === 'f' && active) {
@@ -370,7 +453,9 @@
   <main inert={switching}>
     {#if active || project}
       {#key workspace}
-        <Editor bind:this={editor} {tabs} {active} {project} {build} open={openEntry} {select} close={() => request('close')} />
+        <Editor bind:this={editor} {tabs} {active} {project} {build}
+          showPdf={() => sync()} reverse={point => sync(point, true)} labels={() => labelDialog.showModal()}
+          open={openEntry} {select} close={() => request('close')} />
       {/key}
     {:else}
       <section class="welcome" aria-labelledby="welcome-title">
@@ -396,6 +481,21 @@
   </main>
 
   <BuildPanel {build} {target} {project} {jump} {exportPdf} retry={() => compile()} />
+
+  <dialog bind:this={labelDialog} aria-labelledby="labels-title">
+    <div class="dialog-top">
+      <h1 id="labels-title">Label tools</h1>
+      <button class="icon" aria-label="Close label tools" onclick={() => labelDialog.close()}><X size={18}/></button>
+    </div>
+    <p>Place the cursor inside a reference to complete its label or open its definition.</p>
+    {#if !build.trusted && approvedLabels !== workspace}
+      <p>Choosing an action allows local TexLab to read this workspace and unsaved buffers for this session. Only use it with sources you trust.</p>
+    {/if}
+    <div class="label-actions">
+      <button onclick={() => labels('complete', true)}>Complete label <kbd>Ctrl+Space</kbd></button>
+      <button onclick={() => labels('definition', true)}>Go to definition <kbd>F12</kbd></button>
+    </div>
+  </dialog>
 
   <dialog bind:this={trustDialog} aria-labelledby="trust-title" aria-describedby="trust-message">
     <div class="dialog-icon"><ShieldCheck size={21}/></div>

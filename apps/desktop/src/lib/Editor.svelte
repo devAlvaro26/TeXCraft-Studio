@@ -3,9 +3,9 @@
   import { MediaQuery } from 'svelte/reactivity'
   import PdfPreview from './PdfPreview.svelte'
   import type { Build } from './build.svelte'
-  import { Check, Circle, FileText, FolderOpen, ListTree, PanelLeft, Redo2, Search, Undo2, WrapText, X } from '@lucide/svelte'
+  import { Braces, Check, Circle, LocateFixed, FileText, FolderOpen, ListTree, PanelLeft, Redo2, Search, Undo2, WrapText, X } from '@lucide/svelte'
   import ProjectFiles from './ProjectFiles.svelte'
-  import type { Project } from './desktop'
+  import type { PdfPoint, Project } from './desktop'
   import type { DocumentTab } from './tab.svelte'
 
   interface Props {
@@ -13,12 +13,15 @@
     active: DocumentTab | null
     project: Project | null
     build: Build
+    showPdf: () => void
+    reverse: (point: PdfPoint) => void
+    labels: () => void
     open: (entry: number, main?: boolean) => void
     select: (tab: DocumentTab, focus?: boolean) => void
     close: () => void
   }
 
-  let { tabs, active, project, build, open, select, close }: Props = $props()
+  let { tabs, active, project, build, open, select, close, showPdf, reverse, labels }: Props = $props()
   let side: HTMLElement | undefined = $state()
   let tablist: HTMLDivElement | undefined = $state()
   let preview: PdfPreview | undefined = $state()
@@ -40,6 +43,15 @@
 
   export function revealSource() {
     if (mode === 'PDF') preference = wide.current ? 'Split' : 'Editor'
+  }
+
+  export function pdfFocused() { return preview?.hasFocus() }
+  export function pdfPosition() { return preview?.currentPoint() }
+
+  export async function revealPoint(point: PdfPoint, valid: () => boolean) {
+    if (mode === 'Editor') preference = wide.current ? 'Split' : 'PDF'
+    await tick()
+    return valid() && preview?.reveal(point, valid)
   }
 
   function resize(value: number) {
@@ -147,6 +159,11 @@
           <span class="divider"></span>
           <button class="icon history" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!active.canUndo} onclick={() => active?.undo()}><Undo2 size={17} /></button>
           <button class="icon history" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!active.canRedo} onclick={() => active?.redo()}><Redo2 size={17} /></button>
+          <button class="icon" aria-label="Label tools" title="Label tools (Ctrl+Space or F12)" onclick={labels}><Braces size={17} /></button>
+          {#if pdfId}
+            <button class="icon" aria-label="Show in PDF" title={previous ? 'Compile to refresh PDF navigation' : 'Show in PDF (Ctrl+J)'}
+              disabled={previous} onclick={showPdf}><LocateFixed size={17} /></button>
+          {/if}
           <button class="icon" aria-label="Wrap lines" title="Wrap lines" aria-pressed={active.wrap} onclick={() => active?.toggleWrap()}><WrapText size={17} /></button>
           <button class="icon" aria-label="Find and replace" title="Find and replace (Ctrl+F)" onclick={() => active?.find()}><Search size={17} /></button>
         </div>
@@ -171,7 +188,7 @@
     {/if}
     {#if pdfId}
       <div class="preview-pane" hidden={mode === 'Editor'}>
-        <PdfPreview bind:this={preview} {pdfId} {previous} />
+        <PdfPreview bind:this={preview} {pdfId} {previous} {reverse} />
       </div>
     {/if}
   </div>

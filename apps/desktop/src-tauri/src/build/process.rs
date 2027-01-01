@@ -10,7 +10,7 @@ use process_wrap::std::{CommandWrap, KillOnDrop};
 
 use super::{BuildError, read_tail};
 
-pub struct Supervisor<'a> {
+pub(super) struct Supervisor<'a> {
     pub canceled: &'a AtomicBool,
     pub deadline: Instant,
     pub directory: &'a Path,
@@ -45,18 +45,7 @@ impl Supervisor<'_> {
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
-        let mut wrapped = CommandWrap::from(command);
-        #[cfg(windows)]
-        {
-            use process_wrap::std::{CreationFlags, JobObject};
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            wrapped
-                .wrap(CreationFlags(CREATE_NO_WINDOW))
-                .wrap(JobObject);
-        }
-        #[cfg(unix)]
-        wrapped.wrap(process_wrap::std::ProcessGroup::leader());
-        let mut child = wrapped.wrap(KillOnDrop).spawn()?;
+        let mut child = wrapped_command(command).spawn()?;
         loop {
             if let Err(reason) = self.check() {
                 child.kill()?;
@@ -126,6 +115,30 @@ impl Supervisor<'_> {
         self.probe(&latexmk, &["-norc", "-v"], "latexmk.txt", LATEXMK)?;
         Ok(latexmk)
     }
+}
+
+pub(crate) fn wrapped_command(command: Command) -> CommandWrap {
+    let mut wrapped = CommandWrap::from(command);
+    #[cfg(windows)]
+    {
+        use process_wrap::std::{CreationFlags, JobObject};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        wrapped
+            .wrap(CreationFlags(CREATE_NO_WINDOW))
+            .wrap(JobObject);
+    }
+    #[cfg(unix)]
+    wrapped.wrap(process_wrap::std::ProcessGroup::leader());
+    wrapped.wrap(KillOnDrop);
+    wrapped
+}
+
+pub(crate) fn local_tool(name: &str, root: &Path) -> Option<(PathBuf, OsString)> {
+    let dirs = search_dirs(&std::env::var_os("PATH").unwrap_or_default(), root);
+    Some((
+        find_tool(&dirs, root, name)?,
+        std::env::join_paths(dirs).ok()?,
+    ))
 }
 
 fn outside(path: &Path, root: &Path) -> bool {

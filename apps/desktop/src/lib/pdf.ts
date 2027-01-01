@@ -7,11 +7,11 @@ export function loadPdf(data: ArrayBuffer) {
   return getDocument({ data, useWorkerFetch: false, useWasm: false })
 }
 
-export interface Size { width: number, height: number }
+export interface Size { width: number, height: number, rotation: number }
 
 export function pageSize(page: PDFPageProxy): Size {
-  const { width, height } = page.getViewport({ scale: 1 })
-  return { width, height }
+  const { width, height } = page.getViewport({ scale: 1, rotation: 0 })
+  return { width, height, rotation: page.rotate }
 }
 
 // Each attachment owns its own canvas. Canceled work cannot paint a newer revision.
@@ -31,7 +31,7 @@ export function paint(node: HTMLElement, request: Promise<PDFPageProxy>, scale: 
     page = await request
     if (canceled) return
     measured(pageSize(page))
-    const viewport = page.getViewport({ scale })
+    const viewport = page.getViewport({ scale, rotation: 0 })
     const { width, height } = viewport
     // Limit the backing store independently of CSS zoom on high-DPI displays.
     const density = Math.min(window.devicePixelRatio, 8192 / Math.max(width, height),

@@ -25,6 +25,19 @@ export interface Failure {
   documentId?: number
 }
 
+export interface PdfPoint { page: number, x: number, y: number }
+export type LabelAction = 'complete' | 'definition'
+export type Navigation =
+  | { kind: 'forward', pdfId: number, documentId: number, line: number }
+  | ({ kind: 'reverse', pdfId: number } & PdfPoint)
+  | { kind: 'labels', documentId: number, action: LabelAction, line: number, character: number,
+      buffers: [number, string][], trust: boolean }
+
+export type Destination =
+  | ({ kind: 'page' } & PdfPoint)
+  | { kind: 'source', target: NonNullable<Diagnostic['target']>, line: number, character: number }
+  | { kind: 'labels', labels: string[] }
+
 export interface Diagnostic {
   file: string
   line: number
@@ -63,6 +76,7 @@ export const desktop = {
     notify: (progress: Progress) => void) =>
     invoke<BuildReport>('start_build', { workspace, main, revisions, trust, progress: new Channel<Progress>(notify) }),
   cancelBuild: (buildId: number) => invoke<void>('cancel_build', { buildId }),
+  navigate: (workspace: number, request: Navigation) => invoke<Destination>('navigate', { workspace, request }),
   readPreview: (pdfId: number) => invoke<ArrayBuffer>('read_preview', { pdfId }),
   exportPdf: (pdfId: number) => invoke<boolean>('export_pdf', { pdfId }),
   folder: (current: number | null) => invoke<Omit<Project, 'main'> | null>('open_project', { current }),

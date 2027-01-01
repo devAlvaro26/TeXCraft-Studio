@@ -14,7 +14,7 @@ The editor **coordinates existing LaTeX tools**. This lets us focus on protectin
 | [CodeMirror 6](https://codemirror.net/docs/extensions/) | Editing, history, selection, and extensions | Verify LaTeX highlighting with nested environments and math |
 | [PDF.js](https://mozilla.github.io/pdf.js/examples/) | Rendering and text selection in the preview | Bundle the worker locally, cancel stale tasks, and limit pages in memory |
 | [latexmk](https://ctan.org/pkg/latexmk) and a local TeX distribution | Choose build passes, run the engine, and resolve dependencies | Detect missing Perl installations, engines, fonts, and packages |
-| [TexLab](https://github.com/latex-lsp/texlab) through LSP, planned | Completions, symbols, and semantic navigation | Synchronize revisions and avoid duplicate builds on save |
+| [TexLab](https://github.com/latex-lsp/texlab) through LSP | Reference completion and definition jumps | Send current buffers on demand and reject obsolete replies |
 
 ## Repository layout
 
@@ -30,6 +30,7 @@ TeXCraft-Studio/
 │   ├── src/document.rs             text format and edit revisions
 │   ├── src/latexmk.rs              options by distribution and engine
 │   ├── src/diagnostics.rs          file, line, and message records
+│   ├── src/synctex.rs              PDF point and source location parsing
 │   └── tests/                      document tests and opt-in TeX fixtures
 ├── crates/texcraft-io/             file access and save coordination
 │   ├── src/lib.rs                  DocumentFile, save jobs, and receipts
@@ -44,7 +45,8 @@ TeXCraft-Studio/
     ├── src/lib/                    CodeMirror tabs, PDF preview, project files, and typed bridge
     ├── tests/                      Playwright workflows with simulated IPC
     └── src-tauri/                  Rust host, project catalog, session, and permissions
-        └── src/build/              local tool checks, process supervision, and PDF export
+        ├── src/build/              tool checks, process supervision, SyncTeX, and PDF export
+        └── src/session/            workspace navigation and TexLab requests
 ```
 
 ### Desktop dependencies
@@ -53,6 +55,8 @@ TeXCraft-Studio/
 - Svelte 5 renders the interface with Lucide icons. TypeScript, `svelte-check`, Vite, and its Svelte plugin provide strict checks, development reloads, and production assets.
 - `pdfjs-dist` supplies the PDF.js renderer, selectable text layer, and worker. Vite bundles the worker locally and loads the renderer on the first preview request. The app supplies PDF bytes directly. It does not activate PDF annotations, links, or scripts.
 - CodeMirror's state, view, commands, language, and search packages manage the text, history, navigation, and find panel. The `stex` mode from `@codemirror/legacy-modes` and Lezer highlight tags color LaTeX syntax. The lightweight outline recognizes simple single-line chapter and section headings. It does not expand macros or interpret TeX environments.
+- `@codemirror/autocomplete` loads on the first successful label completion request. It presents suggestions, handles keyboard selection, and inserts the chosen label through an undoable transaction.
+- The Rust host uses `serde_json` for bounded JSON-RPC messages over local pipes and `url` to convert between native paths and LSP file URIs. Both were already in the Cargo lockfile as transitive dependencies.
 - Playwright Test runs the [browser workflows](../apps/desktop/tests/desktop.spec.ts) in Chrome. The mock replaces the native IPC boundary only. The [desktop check](interface.md#desktop-check) exercises the actual executable.
 - [process-wrap](https://docs.rs/process-wrap/) groups each command with its descendants for cancellation and cleanup. The Windows host uses a [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), hidden console windows, and termination on drop. The Unix process group implementation still needs testing.
 
@@ -133,6 +137,15 @@ sequenceDiagram
 
 During an active build, **Cancel** replaces **Compile** and additional compile shortcuts are ignored. The editor remains usable. A canceled or failed attempt cannot replace the last successful PDF.
 
+## Source navigation
+
+The [navigation coordinator](../apps/desktop/src-tauri/src/session/navigation.rs) accepts a workspace ID and one typed operation. It checks document IDs or the current PDF ID before launching local tools on a worker. A new request supersedes the last one. Closing, saving, reloading, changing the main file, or starting a build cancels pending work. The UI also checks the active tab, cursor, buffer snapshots, and pending dialogs before applying a result.
+
+- **SyncTeX** uses the retained successful output directory and its matching `.synctex.gz` file. The [core parser](../crates/texcraft-core/src/synctex.rs) selects one complete hit. [Coordinate conversion](../apps/desktop/src/lib/coordinates.ts) maps between unrotated PDF points measured from the top left and CSS pixels at the current scale and rotation. The device pixel ratio affects only the canvas backing store. Source lines and PDF pages start at 1.
+- **TexLab** runs on demand. The [client](../apps/desktop/src-tauri/src/session/navigation/texlab.rs) starts a local process for each request, opens a snapshot of every tab, asks for completions or a definition, and sends shutdown and exit messages. It never sends save or build commands. Each process sees fresh document versions. This favors a simple lifetime over warm indexing for large projects. Each response is limited to 8 MiB. Server-initiated requests are declined.
+- **Positions** in the desktop bridge use one-based lines and zero-based UTF-16 offsets within a line. LSP lines start at zero. Rust checks UTF-16 boundaries without indexing UTF-8 bytes. CodeMirror uses UTF-16 offsets in normalized text. The status bar displays columns starting at 1. SyncTeX jumps use the beginning of the line.
+- **Targets** from both tools use the same catalog matching rules as diagnostics. Only local file URIs can become TexLab definition targets. Completion accepts plain label strings only. Opening a project starts no tools. The first label action requires workspace trust or confirmation in the label dialog. Label approval alone never authorizes a build.
+
 ## Desktop API
 
 The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands](../apps/desktop/src-tauri/src/main.rs) backed by one [session](../apps/desktop/src-tauri/src/session.rs). The main window has event subscription and window destruction permissions. The webview cannot select an arbitrary path through IPC.
@@ -150,17 +163,13 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 | `close_document(id)` | Release one file after handling pending edits. |
 | `start_build(workspace, main, revisions, trust, progress)` | Check the selected target and saved revisions. Accept explicit trust for this session. Send `{ buildId, phase }` while running, then return `{ status, message, log, pdfId, diagnostics }`. |
 | `cancel_build(buildId)` | Signal only the matching active job. Wait for the original build request to finish before starting another. |
+| `navigate(workspace, request)` | A `forward` request takes `pdfId`, `documentId`, and `line`. A `reverse` request takes `pdfId`, `page`, `x`, and `y`. A `labels` request takes `documentId`, `action`, `line`, `character`, `buffers`, and `trust`. The response kind is `page`, `source`, or `labels`. |
 | `read_preview(pdfId)` | Check the current successful output ID, reject links and invalid headers, and read up to 64 MiB without holding the session lock. Return a binary IPC response as an `ArrayBuffer`. Larger files can still be exported. |
 | `export_pdf(pdfId)` | Prompt for a new PDF filename. Recheck the retained output ID, stage a copy, and refuse to replace an existing file. Canceling returns false. |
 
 Each diagnostic contains `{ file, line, message, target }`. The file is untrusted display text. A target is `{ kind: "project", entry }`, `{ kind: "standalone" }`, or `null` for an unresolved path. Only the first two enable navigation.
 
 For replacement commands, `current` is the project ID, standalone document ID, or `null` at startup. Document replies contain `id`, `entry` (null for standalone files), `name`, display `path`, normalized `text`, `lineEnding`, `hasBom`, and `revision`. The host reports failures as `{ code, message, documentId? }`. The UI uses `conflict` to offer a confirmed reload. Replacing the workspace invalidates its IDs. Reloading a single document invalidates only that document's old ID.
-
-### Planned extensions
-
-- In H3, use the same PDF ID to select the matching SyncTeX map.
-- For LSP, document conversions between protocol positions, CodeMirror offsets, and Rust UTF-8 byte offsets. Test CRLF, accented characters, and characters outside the Basic Multilingual Plane. TeX line numbers start at 1.
 
 ## Trust boundaries
 

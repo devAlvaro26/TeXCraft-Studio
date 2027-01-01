@@ -30,12 +30,18 @@ The host accepts main filenames ending in `.tex` or `.ltx` that contain letters,
 
 Both fixtures passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 and latexmk 4.90**. Rust tests also cover argument selection for TeX Live. Running the full test matrix on an actual TeX Live installation is still pending.
 
+## Local navigation tools
+
+After a successful build, `synctex view` maps the current source line to a PDF point and `synctex edit` maps a PDF point back to a source. Each command runs from the main file's directory with an eight-second timeout. The viewer stays available if the executable or map is missing. Build again after editing to refresh the mapping.
+
+For reference completion and definition jumps, put the [TexLab executable](https://github.com/latex-lsp/texlab/releases) on PATH and restart the app. Check `texlab --version`. It is optional and is never installed by the app. Label commands use the open editor buffers, including unsaved edits. Each request has a ten-second timeout. Like the build tools, both executables must resolve outside the project.
+
 ## Run the tests on Windows
 
 Check which programs PowerShell resolves. The latexmk executable can be present but fail to start if its [script interpreter is missing](https://miktex.org/kb/fix-script-engine-not-found).
 
 ```powershell
-Get-Command pdflatex, latexmk, synctex, perl -ErrorAction SilentlyContinue
+Get-Command pdflatex, latexmk, synctex, perl, texlab -ErrorAction SilentlyContinue
 pdflatex --version
 latexmk -norc -v
 ```
@@ -62,7 +68,7 @@ try {
 }
 ```
 
-The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
+The full run requires SyncTeX and TexLab on PATH. Append `--skip texlab_completes` to the desktop test command when testing just the TeX tools. The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
 
 The default engine is `pdflatex`. To test another engine in the core fixtures, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default. The desktop test always uses MiKTeX and pdfLaTeX.
 
@@ -76,6 +82,8 @@ Each [core test](../crates/texcraft-core/tests/latexmk.rs) copies only its fixtu
 - **`error`** includes an undefined command. The test expects a failure exit code and checks that the log identifies the actual file `parts/broken.tex`, line 2, and the expected message. Comparing the complete path catches truncated paths that still end in the right filename.
 
 The [desktop integration test](../apps/desktop/src-tauri/src/build/tests.rs) uses a separate temporary project. It checks PDF and SyncTeX output, export to a new file, protection of an existing PDF, matching a line 2 error to the correct catalog entry, cancellation, and byte-for-byte access to the previous PDF for preview.
+
+The [navigation tests](../apps/desktop/src-tauri/src/session/navigation/tests.rs) add a page break to the copied reference fixture. They check a forward jump to page 2 and a reverse jump to the closed chapter, then remove the disposable map and verify that the PDF remains readable. A separate TexLab test uses a Unicode directory and two unsaved buffers. It checks both the suggested label and the UTF-16 definition position without saving either buffer.
 
 To check navigation manually, open PowerShell in the output directory of the successful fixture. Query the source position, then use the page, x, and y values from the first match in the reverse query.
 

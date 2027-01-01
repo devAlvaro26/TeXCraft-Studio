@@ -1,3 +1,4 @@
+import type { Navigation } from '../src/lib/desktop'
 import { expect, test, type Page } from '@playwright/test'
 
 interface Host {
@@ -17,6 +18,10 @@ interface Host {
   holdPreview?: boolean
   releasePreview?: () => void
   invalidPreview?: boolean
+  requests: Navigation[]
+  missingMap?: boolean
+  pauseNavigation?: boolean
+  finishNavigation?: () => void
   exported?: number
   lateProgress?: () => void
 }
@@ -35,7 +40,7 @@ test.beforeEach(async ({ page }) => {
         { path: 'parts/references.bib', text: 'Bibliography' },
       ],
       main: null,
-      jobs: [],
+      jobs: [], requests: [],
       text: '\\section{Introduction}\nFirst line\n\\subsection{Area}\nA = πr²\n',
       cancelPicker: false, invalidFile: false, conflict: false, pauseWrite: false, destroyed: false,
     }
@@ -93,6 +98,21 @@ test.beforeEach(async ({ page }) => {
                 { file: '../outside.tex', line: 1, message: '<em>Untrusted</em>', target: null },
               ] : []
               return { status, message, pdfId, diagnostics, log: '<em>Untrusted log</em>' }
+            }
+            case 'navigate': {
+              const request = args.request as Navigation
+              if (args.workspace !== (project ?? id)) throw new Error('Wrong workspace')
+              host.requests.push(request)
+              if (host.pauseNavigation) await new Promise<void>(resolve => { host.finishNavigation = resolve })
+              if (request.kind !== 'labels') {
+                if (request.pdfId !== pdfId) throw new Error('Wrong PDF')
+                if (host.missingMap) throw { code: 'synctex', message: 'SyncTeX map unavailable.' }
+                if (request.kind === 'forward') return { kind: 'page', page: 2, x: 180, y: 450 }
+              } else if (request.action === 'complete') {
+                return { kind: 'labels', labels: ['sec:data', 'sec:area'] }
+              }
+              return { kind: 'source', target: { kind: 'project', entry: 1 }, line: 2,
+                character: request.kind === 'labels' ? 2 : 0 }
             }
             case 'read_preview': {
               if (args.pdfId !== pdfId || !pdfId) throw new Error('Wrong PDF')
@@ -674,4 +694,119 @@ test('page controls still reach every sheet at minimum zoom', async ({ page }) =
   await expect(number).toHaveValue('3')
   await button(page, 'Previous page').click()
   await expect(number).toHaveValue('2')
+})
+
+test('SyncTeX maps page two through zoom and every rotation in both directions', async ({ page }) => {
+  await openProject(page)
+  await compile(page, 'success', true)
+  const pdf = preview(page)
+  await expect(pdf).toContainText('Revision 1 page 1')
+  await button(page, 'Zoom in').click()
+  const zoom = await page.locator('.zoom').innerText()
+  const point = page.getByRole('img', { name: 'Source position' })
+  for (const [index, [dx, dy]] of [[.30, .45], [.55, .30], [.70, .55], [.45, .70]].entries()) {
+    if (index) await button(page, 'Rotate clockwise').click()
+    await button(page, 'Show in PDF').click()
+    await expect(pdf).toBeFocused()
+    await expect(point).toBeInViewport()
+    await expect(page.getByLabel('Page number')).toHaveValue('2')
+    const bounds = (await page.getByRole('group', { name: 'Page 2', exact: true }).boundingBox())!
+    const marker = (await point.boundingBox())!
+    const x = marker.x + marker.width / 2
+    const y = marker.y + marker.height / 2
+    expect((x - bounds.x) / bounds.width).toBeCloseTo(dx, 2)
+    expect((y - bounds.y) / bounds.height).toBeCloseTo(dy, 2)
+    if (!index) await page.keyboard.press('Control+j')
+    else {
+      await page.keyboard.down('Control')
+      await page.mouse.click(x, y)
+      await page.keyboard.up('Control')
+    }
+    await expect(source(page)).toBeFocused()
+    await expect(page.locator('footer')).toContainText('Ln 2, Col 1')
+    const request = await page.evaluate(() => window.host.requests.at(-1))
+    expect(request).toMatchObject({ kind: 'reverse', page: 2, pdfId: 1 })
+    if (request?.kind === 'reverse') {
+      expect(Math.abs(request.x - 180)).toBeLessThan(2)
+      expect(Math.abs(request.y - 450)).toBeLessThan(2)
+    }
+    await expect(page.locator('.zoom')).toHaveText(zoom)
+  }
+  expect(await page.evaluate(() => window.host.requests[0])).toEqual({ kind: 'forward', pdfId: 1, documentId: 2, line: 1 })
+})
+
+test('missing maps and stale replies leave the PDF and editor usable', async ({ page }) => {
+  await openProject(page)
+  await compile(page, 'success', true)
+  const pdf = preview(page)
+  await expect(pdf).toContainText('Revision 1 page 1')
+  await page.evaluate(() => { window.host.missingMap = true })
+  await page.keyboard.press('Control+j')
+  await expect(page.getByRole('alert')).toContainText('map unavailable')
+  await expect(pdf).toContainText('Revision 1 page 1')
+  await page.evaluate(() => { window.host.missingMap = false; window.host.pauseNavigation = true })
+  await page.keyboard.press('Control+j')
+  await page.waitForFunction(() => !!window.host.finishNavigation)
+  await page.keyboard.insertText('New edit')
+  await page.evaluate(() => window.host.finishNavigation!())
+  await expect(button(page, 'Show in PDF')).toBeDisabled()
+  await expect(page.getByLabel('Page number')).toHaveValue('1')
+  await expect(source(page)).toBeFocused()
+  await expect(source(page)).toContainText('New edit')
+  await expect(page.getByRole('img', { name: 'Source position' })).toHaveCount(0)
+})
+
+test('TexLab needs trust, completes references, and jumps without saving the open buffers', async ({ page }) => {
+  await openProject(page)
+  await page.keyboard.insertText('📝 See \\ref{sec:d}')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Control+Space')
+  await expect(page.getByRole('dialog')).toContainText('trust')
+  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => window.host.requests)).toEqual([])
+  await page.keyboard.press('Control+Space')
+  await page.getByRole('button', { name: /Complete label/ }).click()
+  await page.getByRole('option', { name: 'sec:data' }).click()
+  await expect(source(page)).toContainText('📝 See \\ref{sec:data}')
+  const query = await page.evaluate(() => window.host.requests[0])
+  expect(query).toMatchObject({ kind: 'labels', action: 'complete', line: 1, character: 17, trust: true,
+    buffers: [[2, expect.stringContaining('📝 See \\ref{sec:d}')]] })
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('F12')
+  await expect(tab(page, 'data.tex')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('footer')).toContainText('Ln 2, Col 3')
+  await tab(page, 'main.tex').click()
+  await expect(status(page)).toHaveText('Unsaved changes')
+  await page.keyboard.press('Control+z')
+  await expect(source(page)).toContainText('📝 See \\ref{sec:d}')
+  expect(await page.evaluate(() => window.host.jobs)).toHaveLength(0)
+  expect(await page.evaluate(() => window.host.files[0].text)).not.toContain('sec:')
+})
+
+test('editing during a TexLab request discards late suggestions', async ({ page }) => {
+  await openProject(page)
+  await page.evaluate(() => { window.host.pauseNavigation = true })
+  await page.keyboard.insertText('\\ref{sec:')
+  await page.keyboard.press('Control+Space')
+  await page.getByRole('button', { name: /Complete label/ }).click()
+  await page.waitForFunction(() => !!window.host.finishNavigation)
+  await page.keyboard.insertText('new}')
+  await page.evaluate(() => window.host.finishNavigation!())
+  await expect(source(page)).toContainText('\\ref{sec:new}')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await expect(status(page)).toHaveText('Unsaved changes')
+})
+
+test('SyncTeX reveals a hidden preview and restores the source on narrow screens', async ({ page }) => {
+  await openProject(page)
+  await compile(page, 'success', true)
+  await expect(preview(page)).toContainText('Revision 1 page 1')
+  await page.setViewportSize({ width: 512, height: 360 })
+  await expect(preview(page)).toBeHidden()
+  await button(page, 'Show in PDF').click()
+  await expect(preview(page)).toBeFocused()
+  await expect(page.getByRole('img', { name: 'Source position' })).toBeInViewport()
+  await page.keyboard.press('Control+j')
+  await expect(source(page)).toBeFocused()
+  await expect(page.locator('footer')).toContainText('Ln 2, Col 1')
 })

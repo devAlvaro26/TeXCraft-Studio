@@ -16,6 +16,10 @@ Each modified tab has a dot. The footer describes the active document. Tab label
 | Open, save, close document | `Ctrl+O`, `Ctrl+S`, `Ctrl+W` |
 | Save all modified files | `Ctrl+Shift+S` |
 | Compile the selected main or standalone document | `Ctrl+Enter` |
+| Show the source position in the PDF or return from the preview | `Ctrl+J` |
+| Open the source at a PDF point | `Ctrl+click` |
+| Complete a reference with TexLab | `Ctrl+Space` |
+| Open the definition at the cursor with TexLab | `F12` |
 | Previous or next tab | `Ctrl+Page Up`, `Ctrl+Page Down` |
 | Navigate while focused on a tab | Left or right arrow, `Home`, `End` |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Y` |
@@ -46,6 +50,15 @@ Progress uses a labeled indeterminate indicator and a status message. The log op
 3. Recompile. Verify the phrase appears at the same zoom and reading position. Make another edit and press `Ctrl+Enter` twice quickly. Only the current build should run. Cancel a subsequent build, confirm the last PDF stays visible, and close the project. Its preview and errors must disappear.
 4. With a multipage document, check the page field, previous and next buttons, fit to width, and both themes. Resize the divider by keyboard and pointer. At narrow widths, switch between the editor and PDF using the status bar.
 
+#### Navigation check
+
+1. Copy the [reference project](../crates/texcraft-core/tests/fixtures/references). In `main.tex`, insert `\newpage` on its own line before `\input{parts/data}`. Open the copy as a folder and select the main file. Leave the chapter closed.
+2. Shorten `\ref{sec:data}` to `\ref{sec:d}`. With the cursor after the `d`, press `Ctrl+Space`. Review the local tool prompt and choose **Complete label**. Accept `sec:data` with `Enter`. This should work before any build. Press `F12` inside the label. Verify the app opens `parts/data.tex` at the label.
+3. Put the cursor on line 2 of the chapter. Compile the project and zoom in twice. Press `Ctrl+J`. The preview should focus page 2 and mark the circle area formula. Press `Ctrl+J` again and check line 2, column 1.
+4. Choose **Rotate clockwise**, then **Show in PDF**. Switch to the main tab and `Ctrl+click` the highlighted point. The chapter should reopen at line 2 with the same zoom. Edit the chapter and check that the marker disappears and the previous PDF stays readable.
+
+![A highlighted SyncTeX location on page 2 beside its LaTeX source](navigation.png)
+
 #### Project check
 
 1. Copy the [reference project](../crates/texcraft-core/tests/fixtures/references) to a temporary path with spaces and Unicode characters. Open its folder. Choose `main.tex` in **Main document**.
@@ -72,9 +85,17 @@ The H1.2 check passed in Windows WebView2 at 125% system scaling. Playwright als
 
 The first successful build adds **Editor**, **Split**, and **PDF** controls in the status bar. The default split view keeps the editor on the left. Drag the divider or focus it and use the arrow keys to give the source 40% to 60% of the space. The sidebar collapses first as the window narrows. Below 760 CSS pixels, switch between **Editor** and **PDF**. Widening the window restores the split if it is still selected.
 
-Type a page number and press `Enter`, use the arrows, or scroll through the document. Use **Zoom in** and **Zoom out** for a fixed scale from 25% to 400%. **Fit to width** follows the pane as it resizes. You can select text on rendered pages. PDF search and SyncTeX navigation are planned.
+Type a page number and press `Enter`, use the arrows, or scroll through the document. Use **Zoom in** and **Zoom out** for a fixed scale from 25% to 400%. **Fit to width** follows the pane as it resizes. You can select text on rendered pages. Use **Rotate clockwise** to turn every page by 90 degrees. View settings leave the exported file unchanged.
 
 **Previous PDF** marks an older result while you edit or rebuild and after a failed or canceled build. If the preview cannot load, use **Retry** or export the PDF. Select an underlined diagnostic to focus the reported line. Unknown paths remain plain text. If edits have moved the problem, compile again to update the line number.
+
+### Navigating and completing references
+
+**Show in PDF** uses the source line at the cursor. The green ring shows the point reported by SyncTeX. Hold `Ctrl` and click anywhere on a rendered page to go back to the corresponding source. Keyboard users can focus the preview with `F6`, scroll, and press `Ctrl+J`. If a highlighted point is visible on the current page, it takes precedence over the center of the viewport. Missing maps, failed builds, and subsequent edits leave the PDF readable.
+
+**Label tools** uses the local TexLab executable. Before the first build, the dialog explains what TexLab can read. Choosing an action authorizes label requests for that workspace. Compiling still requires its own trust decision. A workspace already trusted for builds also allows label requests. Suggestions are available inside `\ref`, `\eqref`, `\pageref`, `\autoref`, `\cref`, `\Cref`, and `\nameref`. Accepting one edits just the label, and `Ctrl+Z` undoes that edit.
+
+![TexLab suggests a label in an unsaved reference](labels.png)
 
 ## Workspace states
 

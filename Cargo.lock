@@ -3156,12 +3156,14 @@ version = "0.1.0"
 dependencies = [
  "process-wrap",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
  "texcraft-core",
  "texcraft-io",
+ "url",
 ]
 
 [[package]]

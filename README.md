@@ -4,9 +4,9 @@ TeXCraft Studio is a local LaTeX editor for desktop computers. Open a folder, ed
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
-**Current status · H2.2** — Compile with MiKTeX, preview the result offline, and select a build error to jump to the source line. The last successful PDF stays available if you cancel or the next build fails.
+**Current status · H3** — Navigate between LaTeX source and a compiled PDF with SyncTeX. Complete a reference or open its definition with a local TexLab installation. Editing, compiling, and previewing work independently of TexLab.
 
-![TeXCraft Studio on Windows showing the circle geometry chapter beside its compiled PDF](docs/preview.png)
+![TeXCraft Studio on Windows showing the circle geometry chapter beside its compiled PDF](docs/navigation.png)
 
 See the [interface guide](docs/interface.md) for keyboard controls, desktop checks, and split view.
 
@@ -38,6 +38,14 @@ After confirmation, TeXCraft Studio saves modified files, checks for conflicts, 
 
 Choose an underlined error to jump to the reported line, even in a closed chapter. Use **Build log** for the tool output. **Previous PDF** marks a preview that may be out of date. **Export PDF** saves the last successful result to a new filename. Export before closing the project, replacing it, or changing the main document. The app keeps build output temporarily.
 
+## Navigate a project
+
+- **Source to PDF** — After a successful build, place the cursor on a line and press `Ctrl+J` or choose **Show in PDF**. The preview highlights the matching position. Recompile after editing to refresh the map.
+- **PDF to source** — Hold `Ctrl` and click a point on the page. With the preview focused, `Ctrl+J` returns to the highlighted position or uses the center of the view. The mapping follows zoom and rotation. These features require `synctex` on PATH.
+- **Label tools** — Install [TexLab](https://github.com/latex-lsp/texlab/releases) separately and add its folder to PATH. Restart TeXCraft Studio. Inside `\ref{}`, press `Ctrl+Space` and select a suggestion with the arrow keys and `Enter`. Press `F12` on a reference to open its definition. The **Label tools** button offers both actions. Only trust projects you are comfortable opening with a local language server.
+
+See the [navigation check](docs/interface.md#navigation-check) for a two-page example.
+
 ## Run the checks
 
 Stop the development server before running the browser tests. In `apps/desktop`, run `npm run build` for strict TypeScript and Svelte checks plus the frontend build. Run `npm test` with Google Chrome installed. The Playwright suite uses a simulated native bridge. Verify the [native picker and close behavior](docs/interface.md#desktop-check) separately in the executable.
@@ -52,7 +60,7 @@ cargo test --workspace --locked
 
 The first workspace build fetches the locked Rust dependencies, including the desktop host. For the libraries alone, run `cargo test --locked -p texcraft-core -p texcraft-io`. See the [document API and file policy](docs/architecture.md#opening-and-saving-documents) for details.
 
-The quick test run skips three LaTeX integration tests. Run the core fixtures and desktop build check separately with the local tools available.
+The quick run skips five integration tests. Run these with MiKTeX, latexmk, Perl, SyncTeX, and TexLab on PATH. If TexLab is unavailable, append `--skip texlab_completes` to the second command.
 
 ```sh
 cargo test --locked --test latexmk -- --ignored --test-threads=1
@@ -76,4 +84,4 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 
 Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
 
-> Use $texcraft-latex, $texcraft-rust, and $texcraft-ui to start H3 from docs/roadmap.md. Implement source-to-PDF navigation with SyncTeX from the same successful build. Test an included chapter on page 2 at different zoom levels. Keep the preview usable if the map is missing.
+> Use $texcraft-latex and $texcraft-rust to start H4 from docs/roadmap.md. Add a BibTeX project fixture and verify a citation resolves on the final pass. Preserve the existing MiKTeX profile, offline settings, PDF preview, and SyncTeX pairing.

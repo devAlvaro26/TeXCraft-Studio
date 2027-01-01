@@ -1,3 +1,5 @@
+pub mod navigation;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -66,6 +68,7 @@ struct OpenFile {
 #[derive(Default)]
 pub struct Session {
     pub builds: Builds,
+    navigation: std::sync::Arc<std::sync::atomic::AtomicBool>,
     next_id: u32,
     project: Option<Project>,
     documents: BTreeMap<u32, OpenFile>,
@@ -97,6 +100,7 @@ impl Session {
         self.check(current)?;
         self.builds.idle()?;
         let (project, opened) = Project::scan(self.allocate()?, folder)?;
+        self.cancel_navigation();
         self.builds.reset(false);
         self.project = Some(project);
         self.documents.clear();
@@ -137,6 +141,7 @@ impl Session {
         let changed = project.main != Some(entry);
         let selected = project.set_main(entry)?;
         if changed {
+            self.cancel_navigation();
             self.builds.reset(true);
         }
         Ok(selected)
@@ -145,6 +150,7 @@ impl Session {
     pub fn close_project(&mut self, project_id: u32) -> Result<(), Failure> {
         self.project(project_id)?;
         self.builds.idle()?;
+        self.cancel_navigation();
         self.builds.reset(false);
         self.documents.clear();
         self.project = None;
@@ -182,6 +188,7 @@ impl Session {
             has_bom: document.has_bom(),
             revision: file.saved_revision(),
         };
+        self.cancel_navigation();
         self.documents.insert(id, OpenFile { entry, file });
         Ok(opened)
     }
@@ -202,6 +209,7 @@ impl Session {
         let old = self.checked_file(id)?;
         let path = old.file.path().to_owned();
         let opened = self.read(&path, old.entry)?;
+        self.builds.invalidate();
         if self.project.is_none() {
             self.builds.reset(false);
         }
@@ -211,6 +219,8 @@ impl Session {
 
     pub fn save(&mut self, id: u32, revision: u64, text: &str) -> Result<u64, Failure> {
         self.checked_file(id)?;
+        self.cancel_navigation();
+        self.builds.invalidate();
         let file = &mut self.documents.get_mut(&id).ok_or_else(Failure::stale)?.file;
         if file.saved_revision() != revision {
             return Err(Failure::stale());
@@ -225,6 +235,7 @@ impl Session {
             self.check(Some(id))?;
             self.builds.reset(false);
         }
+        self.cancel_navigation();
         self.documents.remove(&id).ok_or_else(Failure::stale)?;
         Ok(())
     }
@@ -282,6 +293,7 @@ impl Session {
             )
         };
         let id = self.allocate()?;
+        self.cancel_navigation();
         self.builds.begin(id, root, path, trust)
     }
 }

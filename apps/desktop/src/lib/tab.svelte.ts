@@ -1,4 +1,5 @@
-import { Compartment, type Text } from '@codemirror/state'
+import type { CompletionResult } from '@codemirror/autocomplete'
+import { Compartment, StateEffect, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { undo, redo, undoDepth, redoDepth } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
@@ -21,6 +22,8 @@ export class DocumentTab {
   private view!: EditorView
   private saved!: Text
   private timer?: ReturnType<typeof setTimeout>
+  private suggestions?: CompletionResult
+  private completionReady = false
   private wrapping = new Compartment()
 
   constructor(file: OpenedDocument, private edited: () => void) {
@@ -37,6 +40,7 @@ export class DocumentTab {
       this.canUndo = undoDepth(state) > 0
       this.canRedo = redoDepth(state) > 0
       if (changed) {
+        this.suggestions = undefined
         this.edited()
         this.dirty = !state.doc.eq(this.saved)
         clearTimeout(this.timer)
@@ -67,9 +71,40 @@ export class DocumentTab {
     this.goToLine(entry.line)
   }
 
-  goToLine(line: number) {
+  labelRange() {
+    const { doc, selection } = this.view.state
+    const { head, empty } = selection.main
+    if (!empty) return
+    const row = doc.lineAt(head)
+    const prefix = doc.sliceString(row.from, head).match(/\\(?:ref|eqref|pageref|autoref|[cC]ref|nameref)\*?\{([^{}\s,]*)$/)
+    if (!prefix) return
+    const suffix = doc.sliceString(head, row.to).match(/^[^{}\s,]*/)?.[0] ?? ''
+    return { from: head - prefix[1].length, to: head + suffix.length }
+  }
+
+  async suggest(labels: string[], valid: () => boolean) {
+    const { autocompletion, startCompletion } = await import('@codemirror/autocomplete')
+    if (!valid()) return
+    if (!this.completionReady) {
+      this.view.dispatch({ effects: StateEffect.appendConfig.of(autocompletion({
+        activateOnTyping: false,
+        override: [() => this.suggestions ?? null],
+      })) })
+      this.completionReady = true
+    }
+    const range = this.labelRange()
+    if (!range) return
+    this.suggestions = { ...range, options: labels.map(label => ({ label, type: 'reference' })) }
+    this.focus()
+    startCompletion(this.view)
+  }
+
+  goToLine(line: number, character = 0) {
     if (!Number.isInteger(line) || line < 1 || line > this.view.state.doc.lines) return false
-    const { from } = this.view.state.doc.line(line)
+    const row = this.view.state.doc.line(line)
+    if (!Number.isInteger(character) || character < 0 || character > row.length) return false
+    if (/[\uDC00-\uDFFF]/.test(row.text.charAt(character))) return false
+    const from = row.from + character
     this.view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
     this.focus()
     return true

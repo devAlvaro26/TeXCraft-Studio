@@ -6,3 +6,4 @@ node_modules/
 /apps/desktop/playwright-report/
 .DS_Store
 Thumbs.db
+.codex/
