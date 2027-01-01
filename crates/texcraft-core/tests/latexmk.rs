@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use texcraft_core::{Distribution, Engine, file_diagnostics, latexmk_env, latexmk_options};
+use texcraft_core::{
+    Distribution, Engine, file_diagnostics, invalidate_fdb_dependencies, latexmk_env,
+    latexmk_options, latexmk_rule_runs,
+};
 
 fn selected_engine() -> Engine {
     let program = std::env::var("TEXCRAFT_TEST_ENGINE").unwrap_or_else(|_| "pdflatex".into());
@@ -335,4 +338,115 @@ fn missing_package_and_font_fail_without_installing_dependencies() {
             "{incompat_log}"
         );
     }
+}
+
+#[test]
+#[ignore = "requires latexmk, Perl, pdftotext and a local TeX distribution"]
+fn incremental_warm_build_reuses_cache_and_invalidates_changed_dependencies() {
+    let engine = selected_engine();
+    let distribution = detect_distribution(engine);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let output = root.join("../../target/texcraft-tests");
+    fs::create_dir_all(&output).unwrap();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let work = output.join(format!("incremental {} {stamp}", engine.program()));
+    let src = work.join("src");
+    let cache = work.join("cache");
+    fs::create_dir_all(src.join("parts")).unwrap();
+    fs::create_dir_all(&cache).unwrap();
+
+    fs::write(
+        src.join("main.tex"),
+        "\\documentclass{article}\n\\usepackage{custom}\n\\begin{document}\nSection~\\ref{sec:data}.\n\\input{parts/data}\n\\end{document}\n",
+    )
+    .unwrap();
+    let chapter = src.join("parts/data.tex");
+    let initial_chapter = "\\section{Data}\\label{sec:data}\nValue is AAA1 and \\CustomTag.\n";
+    fs::write(&chapter, initial_chapter).unwrap();
+    let style = src.join("custom.sty");
+    let initial_style = "\\ProvidesPackage{custom}\n\\newcommand{\\CustomTag}{TAG1}\n";
+    fs::write(&style, initial_style).unwrap();
+
+    let run = || {
+        let mut command = Command::new("latexmk");
+        command
+            .current_dir(&src)
+            .args(latexmk_options(distribution, engine))
+            .arg(format!(
+                "-outdir={}",
+                cache.display().to_string().replace('\\', "/")
+            ))
+            .arg("main.tex")
+            .stdin(Stdio::null());
+        for (key, value) in latexmk_env(distribution) {
+            command.env(key, value);
+        }
+        let result = command.output().expect("latexmk must be on PATH");
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.status.success(), "{combined}");
+        latexmk_rule_runs(&combined)
+    };
+
+    let cold_runs = run();
+    assert!(cold_runs >= 2, "expected multiple cold passes: {cold_runs}");
+    let cold_text = pdf_text(&cache);
+    assert!(
+        cold_text.contains("AAA1") && cold_text.contains("TAG1"),
+        "{cold_text}"
+    );
+    assert!(cache.join("main.synctex.gz").metadata().unwrap().len() > 0);
+
+    // Unchanged warm build skips all engine passes.
+    assert_eq!(run(), 0);
+
+    // Same-length, same-mtime edit requires invalidating the changed entry in .fdb_latexmk.
+    let chapter_mtime = fs::metadata(&chapter).unwrap().modified().unwrap();
+    fs::write(&chapter, initial_chapter.replace("AAA1", "BBB2")).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&chapter)
+        .unwrap()
+        .set_modified(chapter_mtime)
+        .unwrap();
+    let fdb_path = cache.join("main.fdb_latexmk");
+    let fdb = fs::read_to_string(&fdb_path).unwrap();
+    fs::write(
+        &fdb_path,
+        invalidate_fdb_dependencies(&fdb, &["parts/data.tex", "./parts/data.tex"]),
+    )
+    .unwrap();
+    let warm_runs = run();
+    assert!(
+        warm_runs >= 1 && warm_runs < cold_runs,
+        "expected warm build ({warm_runs}) to run fewer rules than cold ({cold_runs})"
+    );
+    let warm_text = pdf_text(&cache);
+    assert!(warm_text.contains("BBB2"), "{warm_text}");
+
+    // Local .sty edit with identical byte size and mtime also invalidates cleanly.
+    let style_mtime = fs::metadata(&style).unwrap().modified().unwrap();
+    fs::write(&style, initial_style.replace("TAG1", "TAG2")).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&style)
+        .unwrap()
+        .set_modified(style_mtime)
+        .unwrap();
+    let fdb = fs::read_to_string(&fdb_path).unwrap();
+    fs::write(
+        &fdb_path,
+        invalidate_fdb_dependencies(&fdb, &["custom.sty", "./custom.sty"]),
+    )
+    .unwrap();
+    let sty_runs = run();
+    assert!(sty_runs >= 1, "expected style edit to recompile");
+    let sty_text = pdf_text(&cache);
+    assert!(sty_text.contains("TAG2"), "{sty_text}");
 }

@@ -29,7 +29,23 @@ The host accepts main filenames ending in `.tex` or `.ltx` that contain letters,
 | BibTeX or Biber | Process the project's bibliography |
 | [SyncTeX](https://manpages.debian.org/testing/texlive-binaries/synctex.1.en.html) | Map source locations to PDF positions and back |
 
-All seven core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 (`MiKTeX-pdfTeX 4.27`, `MiKTeX-XeTeX 4.18`, `LuaHBTeX 1.25.7`) and latexmk 4.90**. Rust unit tests also validate TeX Live detection, command options, `max_print_line=4096` environment overrides, mixed-PATH tool resolution, and bundled-Perl fallback. Running the live integration matrix on an actual TeX Live installation is still pending.
+All eight core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 (`MiKTeX-pdfTeX 4.27`, `MiKTeX-XeTeX 4.18`, `LuaHBTeX 1.25.7`) and latexmk 4.90**. Rust unit tests also validate TeX Live detection, command options, `max_print_line=4096` environment overrides, mixed-PATH tool resolution, and bundled-Perl fallback. Running the live integration matrix on an actual TeX Live installation is still pending.
+
+## Incremental builds
+
+The desktop host reuses a temporary build cache outside the source folder for repeated builds of the same workspace root, main document, engine, and TeX distribution. After each successful build, the host snapshots independent copies of `<stem>.pdf` and `<stem>.synctex.gz` into a fresh immutable output directory so subsequent warm builds, failures, or cancellations never overwrite or truncate the previous PDF or its SyncTeX map.
+
+`latexmk` can skip rehashing a file when its integer modification time and byte size match the previous `.fdb_latexmk` entry. Before launching a warm build, Rust verifies SHA-256 fingerprints of project-local dependencies recorded in `.fdb_latexmk` (skipping links and paths outside the project root) and resets only changed or deleted entries in the cached `.fdb_latexmk`. User source files are never modified. Changing the main document, switching engines or distributions, or hitting a compile failure or cancellation discards the mutable cache so partial auxiliary files cannot poison the next build. On warm builds, MakeIndex transcripts (`.ilg`) are checked only when `.fdb_latexmk` still contains a `makeindex` rule.
+
+Observed end-to-end desktop timings on Windows with MiKTeX 26.5, pdfLaTeX, and `latexmk 4.90` for the illustrated report with a local `.sty` package (including tool probes):
+
+| Build | Incremental | `latexmk` rule passes | Duration |
+| --- | --- | --- | --- |
+| Cold build | No | 3 | 2875 ms |
+| Warm unchanged rebuild | Yes | 0 | 1569 ms |
+| Warm same-size, same-mtime chapter edit | Yes | 2 | 2099 ms |
+| Warm same-size, same-mtime `.sty` edit | Yes | 1 | 2072 ms |
+| Warm PNG image replacement | Yes | 2 | 2099 ms |
 
 ## Build profiles and fonts
 
@@ -137,10 +153,10 @@ The reverse query should point to `parts/data.tex`, line 2. On the original inst
 ## Desktop build behavior
 
 1. **Select the root and profile.** Rust resolves the selected main file from the project catalog. Tool discovery skips relative PATH entries and candidates that resolve inside the workspace. A TeX comment never authorizes a command.
-2. **Save and build.** The app saves all edits and verifies the open documents on disk. It invokes latexmk from the main file's directory with a fresh temporary output directory. External changes after verification can still affect a build.
+2. **Save and build.** The app saves all edits and verifies the open documents on disk. It invokes latexmk from the main file's directory using a temporary build cache outside the source folder (fresh on cold builds or target/engine changes, reused on warm builds after validating `.fdb_latexmk` dependency fingerprints). External changes after verification can still affect a build.
 3. **Restrict execution.** Use [`std::process::Command`](https://doc.rust-lang.org/std/process/struct.Command.html) with a resolved executable and separate arguments. Avoid shells and free-form commands. [`-norc`](https://manpages.debian.org/testing/latexmk/latexmk.1.en.html) skips automatic latexmk configuration files, including the user's files. Disable TeX shell escape and automatic package installation in [MiKTeX](https://docs.miktex.org/manual/miktex-pdftex.html). These settings **do not sandbox the process** or guarantee that an unfamiliar document is safe. Require project trust before running tools, including builds on save.
 4. **Supervise the job.** The [supervisor](../apps/desktop/src-tauri/src/build/process.rs) runs probes and compilation on a worker with a shared three-minute deadline. It directs both streams to disk. Canceling stops the process group and waits for exit. Windows uses a Job Object. The editor remains usable during this work.
-5. **Publish results and report diagnostics.** The host checks the job ID, exit code, and PDF header. It keeps the latest successful output and latest failed attempt in temporary directories, including their raw logs. The UI displays up to the last 48 KiB per command as plain text. For failed builds, the host uses the same bounded tail of the engine log to extract file, line, and message records. Use **Export PDF** or **Export previous PDF** to keep a copy before closing the workspace or switching the main document. Export requires a new filename.
+5. **Publish results and report diagnostics.** The host checks the job ID, exit code, and PDF header. On success, it copies the validated PDF and paired SyncTeX map into an immutable snapshot directory and retains the warm cache for future builds of the same target and engine. On failure or cancellation, it discards the dirty cache while keeping the previous published PDF and SyncTeX snapshot untouched, along with the latest failed attempt's logs. The UI displays up to the last 48 KiB per command as plain text. For failed builds, the host uses the same bounded tail of the engine log to extract file, line, and message records. Use **Export PDF** or **Export previous PDF** to keep a copy before closing the workspace or switching the main document. Export requires a new filename.
 
 ## From a TeX error to a source line
 
@@ -150,4 +166,4 @@ The preview uses the last successful job's PDF. A failed or canceled job never r
 
 ## Remaining test coverage
 
-Run the live integration matrix on an actual TeX Live installation and add incremental build coverage. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.
+Run the live integration matrix on an actual TeX Live installation. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.

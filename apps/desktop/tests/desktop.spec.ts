@@ -101,7 +101,10 @@ test.beforeEach(async ({ page }) => {
               ] : []
               const unresolvedCitation = status === 'success' ? host.unresolvedCitation ?? null : null
               const rejectedIndexEntries = status === 'success' ? host.rejectedIndexEntries ?? 0 : 0
-              return { status, engine, distribution: 'MiKTeX', message, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries, log: '<em>Untrusted log</em>' }
+              return {
+                status, engine, distribution: 'MiKTeX', incremental: buildId > 1, passes: buildId > 1 ? 1 : 2, durationMs: 250,
+                message, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries, log: '<em>Untrusted log</em>',
+              }
             }
             case 'navigate': {
               const request = args.request as Navigation

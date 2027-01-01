@@ -51,7 +51,7 @@ impl Diagnostic {
 }
 
 // Compare names only. Never probe a path from TeX or guess from a filename suffix.
-fn source_path(root: &Path, main: &Path, reported: &Path) -> Option<PathBuf> {
+pub(super) fn source_path(root: &Path, main: &Path, reported: &Path) -> Option<PathBuf> {
     let (mut path, relative) = if reported.is_absolute() {
         // Canonical Windows paths use a verbatim prefix that MiKTeX usually omits.
         #[cfg(windows)]

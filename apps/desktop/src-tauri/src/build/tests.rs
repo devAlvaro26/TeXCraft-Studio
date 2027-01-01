@@ -37,7 +37,11 @@ fn trust_main_and_revision_checks_precede_process_execution() {
             &job,
             Attempt {
                 directory: None,
+                cache: None,
                 distribution: None,
+                incremental: false,
+                passes: 0,
+                duration_ms: 0,
                 result: Ok(Compiled {
                     pdf: job.main.with_extension("pdf"),
                     warnings: BuildWarnings {
@@ -401,7 +405,11 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
                 &job,
                 Attempt {
                     directory: Some(directory),
+                    cache: None,
                     distribution: Some(Distribution::TeXLive),
+                    incremental: id == 2,
+                    passes: if id == 1 { 2 } else { 1 },
+                    duration_ms: 120,
                     result: Ok(Compiled {
                         pdf,
                         warnings: BuildWarnings {
@@ -417,6 +425,9 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
         let json = serde_json::to_value(report).unwrap();
         assert_eq!(json["engine"], "pdflatex");
         assert_eq!(json["distribution"], "TeX Live");
+        assert_eq!(json["incremental"], id == 2);
+        assert_eq!(json["passes"], if id == 1 { 2 } else { 1 });
+        assert_eq!(json["durationMs"], 120);
         let expected = serde_json::json!((id == 1).then_some("example"));
         assert_eq!(json.get("unresolvedCitation"), Some(&expected));
         assert_eq!(json["rejectedIndexEntries"], id - 1);
@@ -434,6 +445,172 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
     assert!(out.preview().is_err());
     builds.reset(false);
     assert!(builds.output(2).is_err());
+}
+
+#[test]
+fn incremental_cache_tracks_dependencies_invalidates_changes_and_isolates_failures() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let main = root.join("main.tex");
+    let chapter = root.join("parts/data.tex");
+    let style = root.join("custom.sty");
+    fs::create_dir(root.join("parts")).unwrap();
+    fs::write(&main, "\\input{parts/data}\n").unwrap();
+    fs::write(&chapter, "Value AAA1\n").unwrap();
+    fs::write(&style, "\\newcommand{\\Tag}{T1}\n").unwrap();
+
+    let mut cache = BuildCache::new(
+        root.clone(),
+        main.clone(),
+        Engine::PdfLaTeX,
+        Distribution::MiKTeX,
+    )
+    .unwrap();
+    let fdb_path = cache.directory.path().join("main.fdb_latexmk");
+    let fdb = concat!(
+        "# Fdb version 4\n",
+        "[\"pdflatex\"] 1.0 \"main.tex\" \"/tmp/main.pdf\" \"main\" 1.1 0\n",
+        "  \"main.tex\" 1700 19 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \"\"\n",
+        "  \"parts/data.tex\" 1700 11 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \"\"\n",
+        "  \"custom.sty\" 1700 23 cccccccccccccccccccccccccccccccc \"\"\n",
+        "  \"../outside.tex\" 1700 10 dddddddddddddddddddddddddddddddd \"\"\n",
+    );
+    fs::write(&fdb_path, fdb).unwrap();
+    cache.refresh_dependencies(fdb);
+    assert_eq!(cache.dependencies.len(), 3);
+    assert!(!cache.dependencies.contains_key("../outside.tex"));
+
+    // Unchanged sources leave .fdb_latexmk untouched.
+    cache.prepare_incremental(&fdb_path).unwrap();
+    assert_eq!(fs::read_to_string(&fdb_path).unwrap(), fdb);
+
+    // Same-length, same-mtime edit invalidates only the edited dependency.
+    let mtime = fs::metadata(&chapter).unwrap().modified().unwrap();
+    fs::write(&chapter, "Value BBB2\n").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&chapter)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    cache.prepare_incremental(&fdb_path).unwrap();
+    let updated = fs::read_to_string(&fdb_path).unwrap();
+    assert!(
+        updated.contains("  \"parts/data.tex\" 0 0 00000000000000000000000000000000 \"\"\n"),
+        "{updated}"
+    );
+    assert!(
+        updated.contains("  \"main.tex\" 1700 19 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \"\"\n"),
+        "{updated}"
+    );
+
+    // Deleting a tracked dependency also invalidates its record.
+    fs::remove_file(&style).unwrap();
+    cache.prepare_incremental(&fdb_path).unwrap();
+    let updated = fs::read_to_string(&fdb_path).unwrap();
+    assert!(
+        updated.contains("  \"custom.sty\" 0 0 00000000000000000000000000000000 \"\"\n"),
+        "{updated}"
+    );
+
+    // Publishing creates independent PDF and SyncTeX copies isolated from cache overwrites.
+    let cache_pdf = cache.directory.path().join("main.pdf");
+    let cache_map = cache.directory.path().join("main.synctex.gz");
+    fs::write(&cache_pdf, b"%PDF-1.7 original").unwrap();
+    fs::write(&cache_map, b"synctex-v1").unwrap();
+    let (pub_dir, pub_pdf) = publish_output(&cache_pdf).unwrap();
+    fs::write(&cache_pdf, b"corrupted").unwrap();
+    fs::remove_file(&cache_map).unwrap();
+    assert_eq!(fs::read(&pub_pdf).unwrap(), b"%PDF-1.7 original");
+    assert_eq!(
+        fs::read(pub_pdf.with_extension("synctex.gz")).unwrap(),
+        b"synctex-v1"
+    );
+
+    // Verify Builds cache lifecycle across setup failure, engine switch, and compile failure.
+    let mut builds = Builds::default();
+    let job1 = builds
+        .begin(1, root.clone(), main.clone(), Engine::PdfLaTeX, true)
+        .unwrap();
+    assert!(job1.cache.lock().unwrap().is_none());
+    let report1 = builds
+        .finish(
+            &job1,
+            Attempt {
+                directory: Some(pub_dir),
+                cache: Some(cache),
+                distribution: Some(Distribution::MiKTeX),
+                incremental: false,
+                passes: 2,
+                duration_ms: 500,
+                result: Ok(Compiled {
+                    pdf: pub_pdf.clone(),
+                    warnings: BuildWarnings::default(),
+                }),
+                log: String::new(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(report1.status, "success");
+    assert!(builds.cache_dir().is_some());
+
+    // Pre-compile setup failure preserves the untouched cache and previous PDF + map.
+    let job2 = builds
+        .begin(2, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
+    let preserved_cache = job2.cache.lock().unwrap().take();
+    assert!(preserved_cache.is_some());
+    let report2 = builds
+        .finish(
+            &job2,
+            Attempt {
+                directory: None,
+                cache: preserved_cache,
+                distribution: None,
+                incremental: false,
+                passes: 0,
+                duration_ms: 10,
+                result: Err(BuildError::Setup("Missing Perl".into())),
+                log: String::new(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(report2.status, "setup");
+    assert_eq!(report2.pdf_id, Some(1));
+    assert!(builds.cache_dir().is_some());
+
+    // Switching engines discards the old engine's cache while preserving trust and last_pdf.
+    let job3 = builds
+        .begin(3, root.clone(), main.clone(), Engine::XeLaTeX, false)
+        .unwrap();
+    assert!(job3.cache.lock().unwrap().is_none());
+    let report3 = builds
+        .finish(
+            &job3,
+            Attempt {
+                directory: None,
+                cache: None,
+                distribution: Some(Distribution::MiKTeX),
+                incremental: false,
+                passes: 1,
+                duration_ms: 90,
+                result: Err(BuildError::Failed("Compilation failed".into())),
+                log: String::new(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(report3.status, "failed");
+    assert_eq!(report3.pdf_id, Some(1));
+    assert!(builds.cache_dir().is_none());
+    let preserved = builds.output(1).unwrap();
+    assert_eq!(preserved.preview().unwrap(), b"%PDF-1.7 original");
+    assert_eq!(
+        fs::read(preserved.pdf.with_extension("synctex.gz")).unwrap(),
+        b"synctex-v1"
+    );
 }
 
 #[test]
@@ -543,11 +720,19 @@ fn check_bibliography(filename: &str) {
         let result = builds.finish(&job, job.run(|_| {}), None).unwrap();
         assert_eq!(result.status, "success", "{result:?}");
         assert_eq!(result.pdf_id, Some(id));
+        assert_eq!(result.incremental, id == 2);
         assert_eq!(result.warnings.unresolved_citation.as_deref(), expected);
         let out = builds.current_output(id).unwrap();
         assert!(out.preview().unwrap().starts_with(b"%PDF-"));
         assert!(out.pdf.with_extension("synctex.gz").exists());
-        let bbl = fs::read_to_string(out.pdf.with_extension("bbl")).unwrap();
+        let bbl = fs::read_to_string(
+            builds
+                .cache_dir()
+                .unwrap()
+                .join(filename)
+                .with_extension("bbl"),
+        )
+        .unwrap();
         assert_eq!(bbl.contains("Menabrea"), expected.is_none());
         assert_eq!(fs::read_to_string(&library).unwrap(), database);
         assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
@@ -592,7 +777,7 @@ fn illustrated_build_isolates_outputs_and_reports_rejected_index_entries() {
     }
     let (project, _) = Project::scan(10, &root).unwrap();
     let mut builds = Builds::default();
-    let mut compile = |id, text: &str| {
+    let compile = |builds: &mut Builds, id, text: &str| {
         fs::write(&chapter, text).unwrap();
         let job = builds
             .begin(id, root.clone(), main.clone(), Engine::PdfLaTeX, id == 1)
@@ -619,23 +804,44 @@ fn illustrated_build_isolates_outputs_and_reports_rejected_index_entries() {
     };
 
     let rejected = compile(
+        &mut builds,
         1,
         &original.replace("index{amplitude}", "index{signal!wave!amplitude!unit}"),
     );
     assert_eq!(rejected.status, "success", "{rejected:?}");
+    assert!(!rejected.incremental);
     assert_eq!(rejected.pdf_id, Some(1));
     assert_eq!(
         serde_json::to_value(&rejected).unwrap()["rejectedIndexEntries"],
         1
     );
     assert!(rejected.log.contains("!! Input index error"));
-    let repaired = compile(2, &original);
+    let repaired = compile(&mut builds, 2, &original);
     assert_eq!(repaired.status, "success", "{repaired:?}");
+    assert!(repaired.incremental);
     assert_eq!(
         serde_json::to_value(&repaired).unwrap()["rejectedIndexEntries"],
         0
     );
-    let missing = compile(3, &original.replace("wave.png", "absent.png"));
+    let cache = builds.cache_dir().unwrap();
+    for file in [
+        "main.idx",
+        "main.ilg",
+        "main.synctex.gz",
+        "chapters/signal.aux",
+    ] {
+        assert!(cache.join(file).metadata().unwrap().len() > 0);
+    }
+    let index = fs::read_to_string(cache.join("main.ind")).unwrap();
+    assert!(
+        index.contains(r"\item amplitude, 2") && index.contains(r"\item sampling, 1, 2"),
+        "{index}"
+    );
+    let output_before_failure = builds.output(2).unwrap();
+    let pdf_before = output_before_failure.preview().unwrap();
+    let map_before = fs::read(output_before_failure.pdf.with_extension("synctex.gz")).unwrap();
+
+    let missing = compile(&mut builds, 3, &original.replace("wave.png", "absent.png"));
     assert_eq!(missing.status, "failed", "{missing:?}");
     assert_eq!(missing.pdf_id, Some(2));
     let error = &missing.diagnostics[0];
@@ -649,20 +855,10 @@ fn illustrated_build_isolates_outputs_and_reports_rejected_index_entries() {
     );
 
     let output = builds.output(2).unwrap();
-    assert!(output.preview().unwrap().starts_with(b"%PDF-"));
-    let out = output.pdf.parent().unwrap();
-    for file in [
-        "main.idx",
-        "main.ilg",
-        "main.synctex.gz",
-        "chapters/signal.aux",
-    ] {
-        assert!(out.join(file).metadata().unwrap().len() > 0);
-    }
-    let index = fs::read_to_string(out.join("main.ind")).unwrap();
-    assert!(
-        index.contains(r"\item amplitude, 2") && index.contains(r"\item sampling, 1, 2"),
-        "{index}"
+    assert_eq!(output.preview().unwrap(), pdf_before);
+    assert_eq!(
+        fs::read(output.pdf.with_extension("synctex.gz")).unwrap(),
+        map_before
     );
 }
 
@@ -875,4 +1071,251 @@ fn engine_selection_builds_fonts_preserves_pairing_and_reports_missing_dependenc
     }));
     assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
     assert_eq!(fs::read_dir(root.join("sections")).unwrap().count(), 1);
+}
+
+#[test]
+#[ignore = "requires MiKTeX or TeX Live with pdfLaTeX, XeLaTeX, graphicx, makeidx, MakeIndex, latexmk, SyncTeX, pdftotext and pdfimages"]
+fn incremental_builds_compare_cold_and_warm_invalidate_dependencies_and_preserve_map_on_failure() {
+    use crate::session::navigation::Match;
+
+    // Valid minimal 1x1 white PNG to verify image dependency invalidation via pdfimages.
+    const ONE_BY_ONE_PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xFF, 0xFF, 0x3F, 0x00, 0x05, 0xFE, 0x02, 0xFE, 0xDC, 0xCC, 0x59, 0xE7, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    let dir = tempfile::Builder::new()
+        .prefix("Incremental report ")
+        .tempdir()
+        .unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/texcraft-core/tests/fixtures/illustrated");
+    let main = root.join("main.tex");
+    let chapter = root.join("chapters/signal.tex");
+    let image = root.join("figures/wave.png");
+    let style = root.join("custom.sty");
+    fs::create_dir(root.join("chapters")).unwrap();
+    fs::create_dir(root.join("figures")).unwrap();
+    let main_source = fs::read_to_string(sample.join("main.tex"))
+        .unwrap()
+        .replace(
+            "\\usepackage{makeidx}",
+            "\\usepackage{makeidx}\n\\usepackage{custom}",
+        );
+    fs::write(&main, &main_source).unwrap();
+    let original_chapter = format!(
+        "{}\nNote: \\CustomTag.\n",
+        fs::read_to_string(sample.join("chapters/signal.tex"))
+            .unwrap()
+            .trim_end()
+    );
+    fs::write(&chapter, &original_chapter).unwrap();
+    fs::copy(sample.join("figures/wave.png"), &image).unwrap();
+    let original_style = "\\ProvidesPackage{custom}\n\\newcommand{\\CustomTag}{TAG1}\n";
+    fs::write(&style, original_style).unwrap();
+
+    let (project, _) = Project::scan(20, &root).unwrap();
+    let chapter_entry = project.entry_for(&chapter).unwrap();
+    let mut builds = Builds::default();
+    let canceled = AtomicBool::new(false);
+
+    let extract_text = |pdf: &Path| {
+        let out = Command::new("pdftotext")
+            .args([pdf.as_os_str(), OsStr::new("-")])
+            .output()
+            .expect("pdftotext must be on PATH");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let list_images = |pdf: &Path| {
+        let out = Command::new("pdfimages")
+            .args([OsStr::new("-list"), pdf.as_os_str()])
+            .output()
+            .expect("pdfimages must be on PATH");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let verify_synctex = |output: &Output| {
+        let page = output
+            .locate(
+                &synctex::Query::Source {
+                    path: chapter.clone(),
+                    line: 2,
+                },
+                &canceled,
+            )
+            .unwrap();
+        let Match::Page { page, x, y } = page else {
+            panic!("Expected SyncTeX page hit");
+        };
+        assert_eq!(page, 2);
+        let reverse = output
+            .locate(
+                &synctex::Query::Page(texcraft_core::PdfPoint::new(page, x, y).unwrap()),
+                &canceled,
+            )
+            .unwrap();
+        assert!(matches!(reverse, Match::Source { .. }));
+    };
+
+    // 1. Cold build runs multiple passes including MakeIndex.
+    let job = builds
+        .begin(1, root.clone(), main.clone(), Engine::PdfLaTeX, true)
+        .unwrap();
+    let cold = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(cold.status, "success", "{cold:?}");
+    assert!(!cold.incremental);
+    assert!(cold.passes >= 3, "expected cold passes >= 3: {cold:?}");
+    let out1 = builds.current_output(1).unwrap();
+    let text1 = extract_text(&out1.pdf);
+    assert!(
+        text1.contains("one second") && text1.contains("TAG1"),
+        "{text1}"
+    );
+    assert!(list_images(&out1.pdf).contains("960   400"));
+    verify_synctex(&out1);
+
+    // 2. Warm unchanged build runs zero rules and produces a valid paired PDF and map.
+    let job = builds
+        .begin(2, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
+    let noop = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(noop.status, "success", "{noop:?}");
+    assert!(noop.incremental);
+    assert_eq!(noop.passes, 0, "{noop:?}");
+    verify_synctex(&builds.current_output(2).unwrap());
+
+    // 3. Same-size, same-mtime chapter edit invalidates only LaTeX (1 pass, no MakeIndex).
+    let chapter_mtime = fs::metadata(&chapter).unwrap().modified().unwrap();
+    let edited_chapter = original_chapter.replace("one second", "two cycles");
+    assert_eq!(edited_chapter.len(), original_chapter.len());
+    fs::write(&chapter, &edited_chapter).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&chapter)
+        .unwrap()
+        .set_modified(chapter_mtime)
+        .unwrap();
+    let job = builds
+        .begin(3, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
+    let warm_edit = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(warm_edit.status, "success", "{warm_edit:?}");
+    assert!(warm_edit.incremental);
+    assert!(
+        warm_edit.passes >= 1 && warm_edit.passes < cold.passes,
+        "warm edit ({}) should run fewer passes than cold ({})",
+        warm_edit.passes,
+        cold.passes
+    );
+    let out3 = builds.current_output(3).unwrap();
+    assert!(extract_text(&out3.pdf).contains("two cycles"));
+    verify_synctex(&out3);
+
+    // 4. Local .sty edit with identical byte size and mtime triggers a warm rebuild.
+    let style_mtime = fs::metadata(&style).unwrap().modified().unwrap();
+    let edited_style = original_style.replace("TAG1", "TAG2");
+    assert_eq!(edited_style.len(), original_style.len());
+    fs::write(&style, &edited_style).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&style)
+        .unwrap()
+        .set_modified(style_mtime)
+        .unwrap();
+    let job = builds
+        .begin(4, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
+    let warm_sty = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(warm_sty.status, "success", "{warm_sty:?}");
+    assert!(warm_sty.incremental);
+    assert!(warm_sty.passes >= 1);
+    let out4 = builds.current_output(4).unwrap();
+    assert!(extract_text(&out4.pdf).contains("TAG2"));
+
+    // 5. Replacing an included PNG invalidates the image dependency and updates the PDF.
+    fs::write(&image, ONE_BY_ONE_PNG).unwrap();
+    let job = builds
+        .begin(5, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
+    let warm_image = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(warm_image.status, "success", "{warm_image:?}");
+    assert!(warm_image.incremental);
+    assert!(warm_image.passes >= 1);
+    let out5 = builds.current_output(5).unwrap();
+    let images5 = list_images(&out5.pdf);
+    assert!(
+        images5.lines().any(|row| matches!(
+            row.split_whitespace().collect::<Vec<_>>().as_slice(),
+            [_, _, "image", "1", "1", ..]
+        )),
+        "{images5}"
+    );
+    let pdf5_bytes = out5.preview().unwrap();
+    let map5_bytes = fs::read(out5.pdf.with_extension("synctex.gz")).unwrap();
+
+    // 6. A failed warm build preserves both the previous PDF and its SyncTeX map byte-for-byte.
+    fs::write(&chapter, "\\chapter{Broken}\n\\TeXCraftUndefined\n").unwrap();
+    let job = builds
+        .begin(6, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
+    let failed = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(failed.status, "failed", "{failed:?}");
+    assert!(failed.incremental);
+    assert_eq!(failed.pdf_id, Some(5));
+    assert_eq!(
+        failed.diagnostics[0].target,
+        Some(Target::Project {
+            entry: chapter_entry
+        })
+    );
+    assert!(builds.cache_dir().is_none());
+    let preserved = builds.output(5).unwrap();
+    assert_eq!(preserved.preview().unwrap(), pdf5_bytes);
+    assert_eq!(
+        fs::read(preserved.pdf.with_extension("synctex.gz")).unwrap(),
+        map5_bytes
+    );
+    verify_synctex(&preserved);
+
+    // 7. After repairing the chapter, recovery runs a clean cold build and engine switch resets cache.
+    fs::write(&chapter, &original_chapter).unwrap();
+    let job = builds
+        .begin(7, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
+    let recovered = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(recovered.status, "success", "{recovered:?}");
+    assert!(!recovered.incremental);
+    let job = builds
+        .begin(8, root.clone(), main, Engine::XeLaTeX, false)
+        .unwrap();
+    let switched = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(switched.status, "success", "{switched:?}");
+    assert!(!switched.incremental);
+    assert_eq!(switched.engine, BuildEngine::XeLaTeX);
+
+    // Generated files never leak into the source folder.
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 4);
+    assert_eq!(fs::read_dir(root.join("chapters")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(root.join("figures")).unwrap().count(), 1);
 }

@@ -4,7 +4,7 @@ TeXCraft Studio is a local LaTeX editor for desktop computers. Open a folder, ed
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
-**Current status · H4.3** — Select **pdfLaTeX** (default), **XeLaTeX**, or **LuaLaTeX** in the toolbar with MiKTeX or TeX Live build profiles. Compile engine-specific font documents, preserve workspace trust and PDF/SyncTeX pairing across engine switches, and locate missing font or package errors offline.
+**Current status · H4.4** — Incremental builds reuse a temporary per-target build cache outside the source folder, invalidate changed dependencies automatically (including same-second, same-size edits), and publish immutable PDF and SyncTeX snapshots so failed or canceled builds preserve both.
 
 ![TeXCraft Studio on Windows showing the circle geometry chapter beside its compiled PDF](docs/navigation.png)
 
@@ -66,7 +66,7 @@ cargo test --workspace --locked
 
 The first workspace build fetches the locked Rust dependencies, including the desktop host. For the libraries alone, run `cargo test --locked -p texcraft-core -p texcraft-io`. See the [document API and file policy](docs/architecture.md#opening-and-saving-documents) for details.
 
-The quick run skips fourteen integration tests. The full run uses MiKTeX or TeX Live (pdfLaTeX, XeLaTeX, and LuaLaTeX), latexmk, Perl, BibTeX, Biber, biblatex, MakeIndex, graphicx, makeidx, lmodern, fontspec, pdftotext, pdfimages, pdffonts, SyncTeX, and TexLab. If TexLab is unavailable, append `--skip texlab_completes` to the second command.
+The quick run skips sixteen integration tests. The full run uses MiKTeX or TeX Live (pdfLaTeX, XeLaTeX, and LuaLaTeX), latexmk, Perl, BibTeX, Biber, biblatex, MakeIndex, graphicx, makeidx, lmodern, fontspec, pdftotext, pdfimages, pdffonts, SyncTeX, and TexLab. If TexLab is unavailable, append `--skip texlab_completes` to the second command.
 
 ```sh
 cargo test --locked --test latexmk -- --ignored --test-threads=1
@@ -90,4 +90,4 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 
 Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
 
-> Use $texcraft-latex and $texcraft-rust for H4.4 from docs/roadmap.md. Implement incremental builds, compare cold and warm build times, invalidate changed dependencies, and preserve the previous PDF and SyncTeX map on failure. Keep generated files outside the source folder and preserve engine selection, project trust, and offline settings.
+> Use $texcraft-rust and $texcraft-ui for H5 from docs/roadmap.md. Implement crash recovery for unsaved edits without overwriting user files, review desktop permissions and dependency licenses, and prepare clean-system Windows verification steps while keeping editing and compiling offline without an account.

@@ -64,6 +64,9 @@ export interface BuildReport {
   status: 'success' | 'failed' | 'setup' | 'canceled'
   engine: Engine
   distribution: string | null
+  incremental: boolean
+  passes: number
+  durationMs: number
   message: string
   log: string
   pdfId: number | null
