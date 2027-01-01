@@ -3,12 +3,13 @@ import { Compartment, StateEffect, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { undo, redo, undoDepth, redoDepth } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
-import { createEditor, outline, type Heading } from './editor'
+import { createEditor, outline, type Heading, type SourceLanguage } from './editor'
 import type { OpenedDocument, Failure } from './desktop'
 
 // Each mounted tab owns one editor, including its undo stack, selection, and scroll position.
 export class DocumentTab {
   readonly file: OpenedDocument
+  readonly language: SourceLanguage
   dirty = $state(false)
   saving = $state(false)
   error: Failure | null = $state(null)
@@ -28,10 +29,11 @@ export class DocumentTab {
 
   constructor(file: OpenedDocument, private edited: () => void) {
     this.file = file
+    this.language = /\.bib$/i.test(file.name) ? 'BibTeX' : 'LaTeX'
   }
 
   mount = (parent: HTMLElement) => {
-    this.view = createEditor(parent, this.file.text, this.wrapping, (view, changed) => {
+    this.view = createEditor(parent, this.file.text, this.language, this.wrapping, (view, changed) => {
       const { state } = view
       const head = state.selection.main.head
       const row = state.doc.lineAt(head)
@@ -44,11 +46,11 @@ export class DocumentTab {
         this.edited()
         this.dirty = !state.doc.eq(this.saved)
         clearTimeout(this.timer)
-        this.timer = setTimeout(() => { this.entries = outline(state.doc) }, 200)
+        this.timer = setTimeout(() => { this.entries = outline(state.doc, this.language) }, 200)
       }
     })
     this.saved = this.view.state.doc
-    this.entries = outline(this.saved)
+    this.entries = outline(this.saved, this.language)
     return () => {
       clearTimeout(this.timer)
       this.view.destroy()

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use texcraft_core::{Distribution, Engine, file_diagnostics, latexmk_options};
 
-fn compile(sample: &str, part: &str, expect_success: bool) -> (PathBuf, String) {
+fn compile(sample: &str, main: &str, part: &str, expect_success: bool) -> (PathBuf, String) {
     let program = std::env::var("TEXCRAFT_TEST_ENGINE").unwrap_or_else(|_| "pdflatex".into());
     let (engine, format_engine) = match program.as_str() {
         "pdflatex" => (Engine::PdfLaTeX, "pdftex"),
@@ -52,10 +52,9 @@ fn compile(sample: &str, part: &str, expect_success: bool) -> (PathBuf, String) 
         "project with spaces and a long directory name {program} {sample} {stamp}"
     ));
     fs::create_dir(&work).unwrap();
-    fs::create_dir(work.join("parts")).unwrap();
-    for file in ["main.tex", part] {
-        fs::copy(source.join(file), work.join(file)).unwrap();
-    }
+    fs::create_dir_all(work.join(part).parent().unwrap()).unwrap();
+    fs::copy(source.join(main), work.join("main.tex")).unwrap();
+    fs::copy(source.join(part), work.join(part)).unwrap();
 
     let result = Command::new("latexmk")
         .current_dir(&work)
@@ -79,7 +78,7 @@ fn compile(sample: &str, part: &str, expect_success: bool) -> (PathBuf, String) 
 #[test]
 #[ignore = "requires latexmk, Perl and a local TeX distribution"]
 fn resolves_cross_references_and_writes_synctex() {
-    let (work, log) = compile("references", "parts/data.tex", true);
+    let (work, log) = compile("references", "main.tex", "parts/data.tex", true);
     let pdf = fs::read(work.join("main.pdf")).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(work.join("main.synctex.gz").metadata().unwrap().len() > 0);
@@ -95,7 +94,7 @@ fn resolves_cross_references_and_writes_synctex() {
 #[test]
 #[ignore = "requires latexmk, Perl and a local TeX distribution"]
 fn locates_an_error_in_an_included_file() {
-    let (work, log) = compile("error", "parts/broken.tex", false);
+    let (work, log) = compile("error", "main.tex", "parts/broken.tex", false);
     let expected = work.join("parts/broken.tex").canonicalize().unwrap();
     assert!(
         file_diagnostics(&log).iter().any(|diag| {
@@ -107,4 +106,45 @@ fn locates_an_error_in_an_included_file() {
         }),
         "{log}"
     );
+}
+
+fn check_citation(main: &str, entry: &str) -> String {
+    let (work, log) = compile("citations", main, "sources/library.bib", true);
+    let bibliography = fs::read_to_string(work.join("main.bbl")).unwrap();
+    assert!(bibliography.contains(entry), "{bibliography}");
+    for warning in [
+        "LaTeX Warning: Citation",
+        "undefined references",
+        "Please (re)run Biber",
+        "Please rerun LaTeX",
+        "Rerun to get cross-references right",
+    ] {
+        assert!(!log.contains(warning), "{log}");
+    }
+    assert!(work.join("main.synctex.gz").metadata().unwrap().len() > 0);
+    let text = Command::new("pdftotext")
+        .current_dir(&work)
+        .args(["main.pdf", "-"])
+        .output()
+        .expect("Install pdftotext to verify the rendered citation");
+    assert!(text.status.success(), "{text:?}");
+    let text = String::from_utf8_lossy(&text.stdout);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(text.contains("paper [1]."), "{text}");
+    assert!(text.contains("Menabrea") && text.contains("1843"), "{text}");
+    fs::read_to_string(work.join("main.aux")).unwrap()
+}
+
+#[test]
+#[ignore = "requires latexmk, BibTeX, plain.bst and pdftotext"]
+fn resolves_bibtex_citation_on_the_final_pass() {
+    let aux = check_citation("main.tex", r"\bibitem{menabrea1843}");
+    assert!(aux.contains(r"\bibcite{menabrea1843}{1}"), "{aux}");
+}
+
+#[test]
+#[ignore = "requires latexmk, biblatex, Biber and pdftotext"]
+fn resolves_biber_citation_on_the_final_pass() {
+    let aux = check_citation("biber.tex", r"\entry{menabrea1843}{article}");
+    assert!(aux.contains(r"\abx@aux@cite{0}{menabrea1843}"), "{aux}");
 }

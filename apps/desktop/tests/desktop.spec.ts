@@ -15,6 +15,7 @@ interface Host {
   destroyed: boolean
   jobs: { main: unknown, trust: unknown, revisions: unknown }[]
   finishBuild?: (status: string) => void
+  unresolvedCitation?: string
   holdPreview?: boolean
   releasePreview?: () => void
   invalidPreview?: boolean
@@ -97,7 +98,8 @@ test.beforeEach(async ({ page }) => {
                   target: project ? { kind: 'project', entry: 1 } : { kind: 'standalone' } },
                 { file: '../outside.tex', line: 1, message: '<em>Untrusted</em>', target: null },
               ] : []
-              return { status, message, pdfId, diagnostics, log: '<em>Untrusted log</em>' }
+              const unresolvedCitation = status === 'success' ? host.unresolvedCitation ?? null : null
+              return { status, message, pdfId, diagnostics, unresolvedCitation, log: '<em>Untrusted log</em>' }
             }
             case 'navigate': {
               const request = args.request as Navigation
@@ -565,6 +567,61 @@ async function compile(page: Page, result: 'success' | 'failed', trust = false) 
 }
 
 const preview = (page: Page) => page.getByRole('region', { name: 'PDF preview' })
+
+test('a citation warning keeps the current PDF available and clears after a bibliography edit', async ({ page }) => {
+  await openProject(page)
+  await button(page, 'references.bib').click()
+  const library = page.getByRole('textbox', { name: 'BibTeX source' })
+  await expect(library).toBeFocused()
+  await page.evaluate(() => { window.host.unresolvedCitation = '<em>unknown</em>' })
+  await compile(page, 'success', true)
+  const summary = output(page).getByRole('status')
+  const warning = 'PDF ready · Unresolved citation “<em>unknown</em>”'
+  await expect(summary).toHaveText(warning)
+  await expect(output(page).locator('.warning span:not(.sr-only)')).toHaveText(warning)
+  await expect(output(page).locator('em')).toHaveCount(0)
+  await expect(library).toBeFocused()
+  await expect(preview(page)).toContainText('Revision 1 page 1')
+  await button(page, 'Use dark theme').click()
+  await page.setViewportSize({ width: 512, height: 360 })
+  await expect(output(page).locator('.warning')).toBeInViewport()
+  expect(await output(page).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(button(page, 'Export PDF')).toBeInViewport()
+  await button(page, 'Export PDF').click()
+  expect(await page.evaluate(() => window.host.exported)).toBe(1)
+  await page.setViewportSize({ width: 1024, height: 720 })
+  await library.focus()
+  await page.keyboard.insertText('New entry')
+  await expect(summary).toContainText('Source changed since build')
+  await page.evaluate(() => { delete window.host.unresolvedCitation })
+  await compile(page, 'success')
+  await expect(summary).toHaveText('PDF ready')
+  await expect(preview(page)).toContainText('Revision 2 page 1')
+  await expect(library).toBeFocused()
+})
+
+test('the bibliography outline follows edits and opens an entry by keyboard', async ({ page }) => {
+  await page.evaluate(() => {
+    window.host.files[2] = {
+      path: 'sources/Library.BIB',
+      text: '@article{first, title={One}}\n@Comment{skip, example}\n@string{skip, note}\n@BOOK ( café:2, title={Two} )',
+    }
+  })
+  await openProject(page)
+  await button(page, 'Library.BIB').click()
+  const keys = page.getByRole('navigation', { name: 'Citation keys' })
+  await expect(keys.getByRole('button')).toHaveCount(2)
+  await expect(page.locator('footer')).toContainText('BibTeX')
+  await keys.getByRole('button', { name: /café:2/ }).press('Enter')
+  await expect(page.getByRole('textbox', { name: 'BibTeX source' })).toBeFocused()
+  await expect(page.locator('footer')).toContainText('Ln 4, Col 1')
+  await page.keyboard.insertText('@misc{new, title={Three}}\n')
+  await expect(keys.getByRole('button', { name: /new/ })).toBeVisible()
+  await page.keyboard.press('Control+z')
+  await expect(keys.getByRole('button')).toHaveCount(2)
+  await tab(page, 'main.tex').click()
+  await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible()
+})
 
 test('preview keeps its page and zoom through a chapter error, repair, and cancellation', async ({ page }) => {
   await openProject(page)

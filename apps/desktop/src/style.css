@@ -35,6 +35,7 @@ svg { flex-shrink: 0; stroke-width: 1.8 }
   --command: #2257aa;
   --math: #8046a3;
   --danger: #b42332;
+  --warning: #885000;
   --error-bg: #fff1f2;
   --mono: "Cascadia Mono", Consolas, monospace;
   color: var(--ink);
@@ -60,6 +61,7 @@ svg { flex-shrink: 0; stroke-width: 1.8 }
   --command: #92beff;
   --math: #d9a7f9;
   --danger: #ff9aab;
+  --warning: #ffca7a;
   --error-bg: #3c2128;
 }
 .toolbar, .brand, .editor-tools, .file-tab, .status, .save-state, .notice, .dialog-top, .actions {
@@ -346,6 +348,7 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
 .build-summary button { padding: 4px 8px; color: var(--accent); font-weight: 600 }
 .problem .build-summary { background: var(--error-bg) }
 .problem .build-result { color: var(--danger) }
+.build-result.warning { color: var(--warning) }
 .build-panel textarea {
   display: block;
   width: 100%;

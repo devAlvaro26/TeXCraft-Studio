@@ -40,6 +40,7 @@
   const split = $derived(mode === 'Split')
   const previous = $derived(build.stale || build.busy || build.report?.status !== 'success')
   const toggleLabel = $derived(project ? 'Toggle sidebar' : 'Toggle outline')
+  const bibliography = $derived(active?.language === 'BibTeX')
 
   export function revealSource() {
     if (mode === 'PDF') preference = wide.current ? 'Split' : 'Editor'
@@ -121,8 +122,8 @@
         <ProjectFiles {project} active={active?.file.entry ?? null} {open} building={build.busy} />
       {/if}
       {#if active}
-        <h2><ListTree size={17} /> Outline</h2>
-        <nav class="outline" aria-label="Sections">
+        <h2><ListTree size={17} /> {bibliography ? 'Citation keys' : 'Outline'}</h2>
+        <nav class="outline" aria-label={bibliography ? 'Citation keys' : 'Sections'}>
           {#each active.entries as entry (entry.line)}
             <button class="heading" aria-current={active.current === entry.line ? 'location' : undefined}
               style:padding-inline-start={12 + entry.level * 14 + 'px'} title={entry.title}
@@ -130,7 +131,7 @@
               <span>{entry.title}</span><small>{entry.line}</small>
             </button>
           {:else}
-            <p>Chapters and sections appear here as you write.</p>
+            <p>{bibliography ? 'Citation keys appear here as you add entries.' : 'Chapters and sections appear here as you write.'}</p>
           {/each}
         </nav>
       {/if}
@@ -215,7 +216,7 @@
       <span>Ln {active.line}, Col {active.column}</span>
       <span class="encoding">UTF-8{active.file.hasBom ? ' BOM' : ''}</span>
       <span class="encoding">{active.file.lineEnding}</span>
-      <span class="language">LaTeX</span>
+      <span class="language">{active.language}</span>
     {/if}
   </footer>
 {/if}

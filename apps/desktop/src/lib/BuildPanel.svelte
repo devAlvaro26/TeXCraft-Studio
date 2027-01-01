@@ -16,7 +16,12 @@
   const problem = $derived(!build.busy && (report?.status === 'failed' || report?.status === 'setup'))
   const diagnostics = $derived(report?.diagnostics ?? [])
   const previous = $derived(build.stale || report?.status !== 'success')
-  const summary = $derived((report?.message ?? '') + (report?.status === 'success' && build.stale ? ' · Source changed since build' : ''))
+  const citation = $derived(!build.busy && report?.status === 'success' ? report.unresolvedCitation : null)
+  const summary = $derived([
+    report?.message,
+    citation && `Unresolved citation “${citation}”`,
+    report?.status === 'success' && build.stale && 'Source changed since build',
+  ].filter(Boolean).join(' · '))
 
   function describe(error: Diagnostic) {
     const file = error.target?.kind === 'project' ? project?.files[error.target.entry]?.path : null
@@ -32,7 +37,7 @@
 {#if build.busy || report}
   <section class={['build-panel', { problem }]} aria-label="Build output">
     <div class="build-summary">
-      <div class="build-result">
+      <div class={['build-result', { warning: citation }]}>
         <span class="sr-only" role="status">{!build.busy && report
           ? diagnostics.length ? summary + ' · ' + describe(diagnostics[0]) : summary
           : labels[build.phase]}</span>
@@ -40,7 +45,7 @@
           <progress aria-label="Build in progress"></progress>
           <span>{labels[build.phase]}{build.phase === 'compiling' ? ' ' + target + '…' : ''}</span>
         {:else if report}
-          {#if problem}<AlertTriangle size={16} />
+          {#if problem || citation}<AlertTriangle size={16} aria-hidden="true" />
           {:else if report.status === 'canceled'}<CircleStop size={16} />
           {:else}<CheckCircle2 size={16} />{/if}
           {#if diagnostics.length}

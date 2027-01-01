@@ -11,7 +11,10 @@
 | H2.1 · Complete | Local builds on demand | Detect MiKTeX, Perl, and latexmk. Explain how to fix missing dependencies. Run builds in the background and support cancellation |
 | H2.2 · Complete | PDF preview and clickable diagnostics | Open a real PDF in PDF.js, introduce a chapter error, jump to the exact line, fix it, and preserve zoom across builds |
 | H3 · Complete | SyncTeX navigation and editing assistance | Navigate in both directions with zoom and rotation. Complete a label and jump to its definition with TexLab |
-| H4 · Next | Scientific documents and build profiles | Test TeX Live, BibTeX, Biber, indexes, images, engine-specific fonts, and incremental caching with real documents |
+| H4.1 · Complete | Bibliographies and citation warnings | Resolve citations with BibTeX and Biber, show an unresolved key, and refresh the preview after a bibliography edit |
+| H4.2 · Next | Illustrated documents and indexes | Build a project with an included chapter, an image, and a generated index. Verify the page references and keep generated files outside the source folder |
+| H4.3 | Build profiles and fonts | Validate TeX Live alongside MiKTeX, select the engine, and test engine-specific fonts and missing dependencies |
+| H4.4 | Incremental builds | Compare cold and warm builds, invalidate changed dependencies, and preserve the previous PDF and map on failure |
 | H5 | Desktop distribution | Recover changes after a crash, review permissions and licenses, test installation on a clean Windows system, and validate each additional platform before announcing support |
 
 ## H1.1 in three small changes
@@ -55,6 +58,12 @@ Repeat with Perl unavailable, a locked file, and a cancellation during the build
 The [navigation check](interface.md#navigation-check) passed in the Windows release executable with WebView2 at 125% scaling. TexLab 5.26.0 completed `sec:data` in an unsaved reference and opened the definition in the included chapter. With MiKTeX 26.5 and latexmk 4.90, SyncTeX matched chapter line 2 on page 2 at 72% zoom. Both the keyboard round trip and a reverse jump after clockwise rotation returned to the correct line.
 
 The Chrome suite checks all four orientations, narrow layouts, and stale responses. The [native integration tests](../apps/desktop/src-tauri/src/session/navigation/tests.rs) also exercise missing maps, UTF-16 positions, and unsaved chapter labels. Continuous background indexing, general-purpose completions, and additional desktop platforms remain unverified or outside this milestone.
+
+## H4.1 bibliographies
+
+The [citation fixtures](../crates/texcraft-core/tests/fixtures/citations) passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on Windows using MiKTeX 26.5 and latexmk 4.90. The core tests verify the rendered citation, final log, bibliography, auxiliary records, and SyncTeX map with BibTeX and Biber.
+
+The [bibliography check](interface.md#bibliography-check) passed in the Windows release executable with WebView2 at 125% scaling and pdfLaTeX. Keyboard navigation selected the entry in the open database. Both backends produced a readable PDF with a warning for the missing key. Repairing the entry cleared the warning and restored the numeric citation without moving focus out of the editor.
 
 ## Long-term feature coverage
 

@@ -6,7 +6,7 @@ pub(crate) use diagnostic::Target;
 mod tests;
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{
@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tempfile::TempDir;
-use texcraft_core::{Distribution, Engine, FileDiagnostic, file_diagnostics, latexmk_options};
+use texcraft_core::{
+    Distribution, Engine, FileDiagnostic, file_diagnostics, latexmk_options, undefined_citation,
+};
 
 use crate::project::{Project, is_link};
 use crate::session::Failure;
@@ -46,6 +48,7 @@ pub struct Report {
     message: String,
     log: String,
     pdf_id: Option<u32>,
+    unresolved_citation: Option<String>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -224,14 +227,16 @@ impl Builds {
         };
         self.last_failure = None;
         let mut diagnostics = Vec::new();
+        let mut unresolved_citation = None;
         let (status, message) = match result {
-            Ok(pdf) => {
+            Ok(compiled) => {
+                unresolved_citation = compiled.unresolved_citation;
                 let output = Output {
                     id,
                     root: job.root.clone(),
                     main: job.main.clone(),
                     _directory: directory.ok_or_else(Failure::stale)?,
-                    pdf,
+                    pdf: compiled.pdf,
                 };
                 self.last_pdf = Some(Arc::new(output));
                 ("success", "PDF ready".into())
@@ -258,6 +263,7 @@ impl Builds {
             message,
             log,
             diagnostics,
+            unresolved_citation,
             pdf_id: self.last_pdf.as_ref().map(|p| p.id),
         })
     }
@@ -280,8 +286,13 @@ pub struct Job {
 
 pub struct Attempt {
     directory: Option<TempDir>,
-    result: Result<PathBuf, BuildError>,
+    result: Result<Compiled, BuildError>,
     log: String,
+}
+
+struct Compiled {
+    pdf: PathBuf,
+    unresolved_citation: Option<String>,
 }
 
 fn validate_main(path: &Path) -> Result<(), Failure> {
@@ -371,7 +382,7 @@ impl Job {
         }
     }
 
-    fn compile(&self, supervisor: &Supervisor, latexmk: &Path) -> Result<PathBuf, BuildError> {
+    fn compile(&self, supervisor: &Supervisor, latexmk: &Path) -> Result<Compiled, BuildError> {
         let out = supervisor.directory;
         let name = self
             .main
@@ -411,6 +422,30 @@ impl Job {
                 "The build produced no valid PDF. Check the build log.".into(),
             ));
         }
-        Ok(pdf)
+        Ok(Compiled {
+            unresolved_citation: first_unresolved_citation(&pdf.with_extension("log")),
+            pdf,
+        })
     }
+}
+
+// The console includes transient warnings from earlier passes. Scan the
+// final engine log on the worker, including warnings before the display tail.
+fn first_unresolved_citation(path: &Path) -> Option<String> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return None;
+    }
+    let file = File::open(path).ok()?.take(8 * 1024 * 1024);
+    for line in BufReader::new(file).split(b'\n') {
+        let line = line.ok()?;
+        if let Some(key) = undefined_citation(&String::from_utf8_lossy(&line)) {
+            let mut short: String = key.chars().take(80).collect();
+            if short.len() < key.len() {
+                short.push('…');
+            }
+            return Some(short);
+        }
+    }
+    None
 }

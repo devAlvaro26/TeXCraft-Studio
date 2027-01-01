@@ -43,9 +43,18 @@ Each modified tab has a dot. The footer describes the active document. Tab label
 
 Progress uses a labeled indeterminate indicator and a status message. The log opens on demand and stays outside the live region. The previous PDF remains exportable after errors and cancellation.
 
+#### Bibliography check
+
+1. Open a copy of the [citation project](../crates/texcraft-core/tests/fixtures/citations). Select `main.tex` and open `sources/library.bib`. Choose `menabrea1843` in **Citation keys** with the keyboard. The cursor should move to line 1. This list recognizes entries whose type, key, and first comma appear together on one line.
+2. Change that key to `other` and press `Ctrl+Enter`. Approve the trusted copy. Check that the summary names the unresolved key, the cursor stays in the bibliography, the current PDF shows `[?]`, and **Export PDF** is available.
+3. Restore `menabrea1843` and compile again. The warning should clear. Check for `[1]` in the sentence and Menabrea in the references.
+4. Choose `biber.tex` as the main document and repeat the edit and repair. With this style the unresolved citation displays as `[menabrea1843]`. Check that the database and source files are the only files in the copied project.
+
+![The BibTeX editor lists the key “other” while the build summary identifies the missing key “menabrea1843”](citations.png)
+
 #### Preview check
 
-1. Use the same disposable project. Compile from `parts/data.tex` and look for the edited formula and the reference to Section 1 in the preview. Check that the editor keeps focus. Press `F6` to focus the preview, zoom in, and scroll horizontally and vertically.
+1. Use the disposable reference project from the [build check](#build-check). Compile from `parts/data.tex` and look for the edited formula and the reference to Section 1 in the preview. Check that the editor keeps focus. Press `F6` to focus the preview, zoom in, and scroll horizontally and vertically.
 2. Add `\TeXCraftUndefined` on line 2. Compile again and verify **Previous PDF** remains readable. Switch to `main.tex`, then activate the underlined **Undefined control sequence** error. Verify that `parts/data.tex` opens at line 2, column 1. Undo the mistake and add a distinctive phrase.
 3. Recompile. Verify the phrase appears at the same zoom and reading position. Make another edit and press `Ctrl+Enter` twice quickly. Only the current build should run. Cancel a subsequent build, confirm the last PDF stays visible, and close the project. Its preview and errors must disappear.
 4. With a multipage document, check the page field, previous and next buttons, fit to width, and both themes. Resize the divider by keyboard and pointer. At narrow widths, switch between the editor and PDF using the status bar.
@@ -105,6 +114,7 @@ Type a page number and press `Enter`, use the arrows, or scroll through the docu
 | No build yet | Keep the editor usable and show how to generate a preview |
 | Document changed | Mark the unsaved tab and indicate when the PDF shows an older revision |
 | Build running | Keep the PDF visible, offer cancellation, and preserve focus |
+| PDF ready with an unresolved citation | Name the first recognized key in the summary and keep the new PDF available |
 | Build failed with a previous PDF available | Label it “Previous PDF,” summarize errors, and offer to jump to the first one |
 | Missing tool | Name the program, explain how to set it up, and offer a retry |
 | Conflict on disk | Preserve local edits and require confirmation before reloading from disk |

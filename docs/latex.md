@@ -28,7 +28,20 @@ The host accepts main filenames ending in `.tex` or `.ltx` that contain letters,
 | BibTeX or Biber | Process the project's bibliography |
 | [SyncTeX](https://manpages.debian.org/testing/texlive-binaries/synctex.1.en.html) | Map source locations to PDF positions and back |
 
-Both fixtures passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 and latexmk 4.90**. Rust tests also cover argument selection for TeX Live. Running the full test matrix on an actual TeX Live installation is still pending.
+All four core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 and latexmk 4.90**. Rust tests also cover argument selection for TeX Live. Running the full test matrix on an actual TeX Live installation is still pending.
+
+## Bibliographies
+
+Use the [citation project](../crates/texcraft-core/tests/fixtures/citations) to try either workflow. Both main documents cite `menabrea1843` from `sources/library.bib`. Choose the main file in the sidebar. The document determines which tool latexmk runs.
+
+| Main document | Local prerequisites | Expected result |
+| --- | --- | --- |
+| `main.tex` | BibTeX and the `plain` bibliography style | A numeric citation and a reference generated from the BibTeX database |
+| `biber.tex` | Biber, a compatible biblatex package, and its dependencies including logreq | A numeric citation and a bibliography printed by biblatex |
+
+The tested versions were BibTeX 0.99e, Biber 2.24, and biblatex 3.23. Prepare packages before working offline. During testing, an explicit `kpsewhich logreq.sty` lookup installed the missing package through MiKTeX's automatic installer. Avoid probing for missing packages that way. The app checks the engine format and passes `-disable-installer` to the engine. Other programs have their own settings.
+
+An initial run may warn about a missing citation while latexmk is still resolving dependencies. After a successful build, the app checks the first 8 MiB of the **final engine log** for a single-line `LaTeX Warning: Citation` record. It shows the first unresolved key, shortened after 80 characters. An input line without a filename cannot identify the right chapter, so this warning has no source link. Check **Build log** for additional keys, wrapped messages, other warning formats, or backend errors. Fix the citation or the database entry and compile again.
 
 ## Local navigation tools
 
@@ -41,7 +54,7 @@ For reference completion and definition jumps, put the [TexLab executable](https
 Check which programs PowerShell resolves. The latexmk executable can be present but fail to start if its [script interpreter is missing](https://miktex.org/kb/fix-script-engine-not-found).
 
 ```powershell
-Get-Command pdflatex, latexmk, synctex, perl, texlab -ErrorAction SilentlyContinue
+Get-Command pdflatex, latexmk, synctex, perl, bibtex, biber, pdftotext, texlab -ErrorAction SilentlyContinue
 pdflatex --version
 latexmk -norc -v
 ```
@@ -68,7 +81,7 @@ try {
 }
 ```
 
-The full run requires SyncTeX and TexLab on PATH. Append `--skip texlab_completes` to the desktop test command when testing just the TeX tools. The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
+The full run requires the bibliography tools above, SyncTeX, TexLab, and `pdftotext` on PATH. Only the core citation tests use `pdftotext` to check the text of the compiled PDF. Append `--skip texlab_completes` to the desktop test command when testing just the TeX tools. To skip a missing bibliography backend, append `--skip biber` or `--skip bibtex` to both test commands. The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
 
 The default engine is `pdflatex`. To test another engine in the core fixtures, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default. The desktop test always uses MiKTeX and pdfLaTeX.
 
@@ -79,6 +92,7 @@ The default engine is `pdflatex`. To test another engine in the core fixtures, s
 Each [core test](../crates/texcraft-core/tests/latexmk.rs) copies only its fixture files to a new directory with a long name and spaces under `target/texcraft-tests/`. The results remain there for inspection.
 
 - **`references`** includes another file and contains a forward reference. The test checks the PDF header, the label in the auxiliary file, the absence of unresolved reference warnings in the final log, and the compressed SyncTeX map.
+- **`citations`** runs each main document separately. The tests check the generated bibliography, auxiliary citation record, final log, and SyncTeX map. They extract the text of the PDF and look for “paper [1].”, Menabrea, and 1843. The desktop tests also remove the matching key, verify the warning, and repair the database while keeping generated files outside the source folder.
 - **`error`** includes an undefined command. The test expects a failure exit code and checks that the log identifies the actual file `parts/broken.tex`, line 2, and the expected message. Comparing the complete path catches truncated paths that still end in the right filename.
 
 The [desktop integration test](../apps/desktop/src-tauri/src/build/tests.rs) uses a separate temporary project. It checks PDF and SyncTeX output, export to a new file, protection of an existing PDF, matching a line 2 error to the correct catalog entry, cancellation, and byte-for-byte access to the previous PDF for preview.
@@ -99,7 +113,7 @@ The reverse query should point to `parts/data.tex`, line 2. On the original inst
 ## Desktop build behavior
 
 1. **Select the root and profile.** Rust resolves the selected main file from the project catalog. Tool discovery skips relative PATH entries and candidates that resolve inside the workspace. A TeX comment never authorizes a command.
-2. **Save and build.** The app saves all edits and verifies the open documents on disk. It invokes latexmk from the main file's directory with a fresh temporary output directory. External changes after verification can still affect a build. Additional tests for `\include`, bibliographies, and generated auxiliary files remain pending.
+2. **Save and build.** The app saves all edits and verifies the open documents on disk. It invokes latexmk from the main file's directory with a fresh temporary output directory. External changes after verification can still affect a build.
 3. **Restrict execution.** Use [`std::process::Command`](https://doc.rust-lang.org/std/process/struct.Command.html) with a resolved executable and separate arguments. Avoid shells and free-form commands. [`-norc`](https://manpages.debian.org/testing/latexmk/latexmk.1.en.html) skips automatic latexmk configuration files, including the user's files. Disable TeX shell escape and automatic package installation in [MiKTeX](https://docs.miktex.org/manual/miktex-pdftex.html). These settings **do not sandbox the process** or guarantee that an unfamiliar document is safe. Require project trust before running tools, including builds on save.
 4. **Supervise the job.** The [supervisor](../apps/desktop/src-tauri/src/build/process.rs) runs probes and compilation on a worker with a shared three-minute deadline. It directs both streams to disk. Canceling stops the process group and waits for exit. Windows uses a Job Object. The editor remains usable during this work.
 5. **Publish results and report diagnostics.** The host checks the job ID, exit code, and PDF header. It keeps the latest successful output and latest failed attempt in temporary directories, including their raw logs. The UI displays up to the last 48 KiB per command as plain text. For failed builds, the host uses the same bounded tail of the engine log to extract file, line, and message records. Use **Export PDF** or **Export previous PDF** to keep a copy before closing the workspace or switching the main document. Export requires a new filename.
@@ -112,4 +126,4 @@ The preview uses the last successful job's PDF. A failed or canceled job never r
 
 ## Remaining test coverage
 
-Add cases as features become available. Cover a project with `\include`, images, and accented paths, a traditional BibTeX citation, a `biblatex` citation with Biber, a missing font, and a missing package. Test XeLaTeX and LuaLaTeX on both distributions. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.
+Cover a project with `\include`, images, a generated index, and accented paths. Test missing fonts and packages, engine-specific fonts, incremental builds, and TeX Live. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.

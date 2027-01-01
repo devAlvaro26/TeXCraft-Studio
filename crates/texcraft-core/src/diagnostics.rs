@@ -10,6 +10,18 @@ pub struct FileDiagnostic {
     pub message: String,
 }
 
+/// Read a citation key from a single final-pass engine warning. The engine
+/// omits the filename, so its input line alone is not a navigation target.
+pub fn undefined_citation(line: &str) -> Option<&str> {
+    let warning = line.trim_start().strip_prefix("LaTeX Warning: Citation ")?;
+    let quoted = warning.strip_prefix(['`', '\''])?;
+    let (key, context) = quoted.split_once("' on page ")?;
+    if key.is_empty() || key.chars().any(char::is_control) || !context.contains(" undefined") {
+        return None;
+    }
+    Some(key)
+}
+
 /// Extracts `file:line: message` records. Keep the raw log for unlocated
 /// warnings, nonstandard wrapping and the context following an error.
 pub fn file_diagnostics(log: &str) -> Vec<FileDiagnostic> {
@@ -65,6 +77,25 @@ fn parse_file_diagnostic(record: &str) -> Option<FileDiagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_classic_and_biblatex_keys_without_guessing_a_source_path() {
+        for quote in ['`', '\''] {
+            let line = format!(
+                "LaTeX Warning: Citation {quote}müller:2024' on page 2 undefined on input line 8."
+            );
+            assert_eq!(undefined_citation(&line), Some("müller:2024"));
+        }
+        for line in [
+            "LaTeX Warning: Reference `label' on page 1 undefined on input line 3.",
+            "LaTeX Warning: Citation '' on page 1 undefined on input line 4.",
+            "LaTeX Warning: Citation 'key' on page 2",
+            "LaTeX Warning: There were undefined references.",
+            "  Citation 'key' on page 2 undefined on input line 4",
+        ] {
+            assert_eq!(undefined_citation(line), None);
+        }
+    }
 
     #[test]
     fn rebuilds_paths_wrapped_at_both_observed_widths() {

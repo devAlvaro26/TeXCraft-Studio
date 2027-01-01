@@ -47,6 +47,7 @@ export interface Diagnostic {
 
 export interface BuildReport {
   diagnostics: Diagnostic[]
+  unresolvedCitation: string | null
   status: 'success' | 'failed' | 'setup' | 'canceled'
   message: string
   log: string

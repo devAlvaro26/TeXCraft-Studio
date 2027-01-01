@@ -16,7 +16,9 @@ const highlights = HighlightStyle.define([
   { tag: tags.invalid, color: 'var(--danger)' },
 ])
 
-export function createEditor(parent: HTMLElement, text: string, wrap: Compartment,
+export type SourceLanguage = 'BibTeX' | 'LaTeX'
+
+export function createEditor(parent: HTMLElement, text: string, language: SourceLanguage, wrap: Compartment,
   onUpdate: (view: EditorView, changed: boolean) => void) {
   return new EditorView({
     parent,
@@ -28,7 +30,7 @@ export function createEditor(parent: HTMLElement, text: string, wrap: Compartmen
         search({ top: true }), highlightSelectionMatches(), tex, syntaxHighlighting(highlights),
         keymap.of([...historyKeymap, ...searchKeymap, ...defaultKeymap]),
         EditorState.tabSize.of(2),
-        EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source', spellcheck: 'false' }),
+        EditorView.contentAttributes.of({ 'aria-label': language + ' source', spellcheck: 'false' }),
         wrap.of(EditorView.lineWrapping),
         EditorView.updateListener.of(update => {
           if (update.docChanged || update.selectionSet) onUpdate(update.view, update.docChanged)
@@ -44,12 +46,19 @@ export interface Heading {
   line: number
 }
 
-// Lightweight single-line headings for navigation. Full TeX semantics belong to TexLab.
-export function outline(doc: Text): Heading[] {
+// Match single-line section and entry headers without expanding TeX or reading other files.
+export function outline(doc: Text, language: SourceLanguage): Heading[] {
   const items: Heading[] = []
   let line = 0
   for (const text of doc.iterLines()) {
     line++
+    if (language === 'BibTeX') {
+      const entry = /^\s*@([a-z]+)\s*[{(]\s*([^\s,{}()=]+)\s*,/i.exec(text)
+      if (entry && !/^(comment|preamble|string)$/i.test(entry[1])) {
+        items.push({ title: entry[2], line, level: 0 })
+      }
+      continue
+    }
     const match = /^\s*\\(chapter|section|subsection|subsubsection)\*?(?:\[[^\]]*\])?\{([^{}]+)\}/.exec(text)
     if (!match) continue
     const level = ['chapter', 'section', 'subsection', 'subsubsection'].indexOf(match[1])

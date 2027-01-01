@@ -54,7 +54,7 @@ TeXCraft-Studio/
 - Tauri, its CLI, and `tauri-build` create the native window and embed the Vite output. The Tauri JS API sends commands and receives close events. Serde serializes typed replies and errors. Rust uses `tauri-plugin-dialog` for the file picker and `tempfile` for the first copy of the bundled example.
 - Svelte 5 renders the interface with Lucide icons. TypeScript, `svelte-check`, Vite, and its Svelte plugin provide strict checks, development reloads, and production assets.
 - `pdfjs-dist` supplies the PDF.js renderer, selectable text layer, and worker. Vite bundles the worker locally and loads the renderer on the first preview request. The app supplies PDF bytes directly. It does not activate PDF annotations, links, or scripts.
-- CodeMirror's state, view, commands, language, and search packages manage the text, history, navigation, and find panel. The `stex` mode from `@codemirror/legacy-modes` and Lezer highlight tags color LaTeX syntax. The lightweight outline recognizes simple single-line chapter and section headings. It does not expand macros or interpret TeX environments.
+- CodeMirror's state, view, commands, language, and search packages manage the text, history, navigation, and find panel. The `stex` mode from `@codemirror/legacy-modes` and Lezer highlight tags color LaTeX syntax. The lightweight outline recognizes single-line chapter and section headings in LaTeX and entry headers in `.bib` files. It does not expand macros, interpret TeX environments, or validate bibliography syntax.
 - `@codemirror/autocomplete` loads on the first successful label completion request. It presents suggestions, handles keyboard selection, and inserts the chosen label through an undoable transaction.
 - The Rust host uses `serde_json` for bounded JSON-RPC messages over local pipes and `url` to convert between native paths and LSP file URIs. Both were already in the Cargo lockfile as transitive dependencies.
 - Playwright Test runs the [browser workflows](../apps/desktop/tests/desktop.spec.ts) in Chrome. The mock replaces the native IPC boundary only. The [desktop check](interface.md#desktop-check) exercises the actual executable.
@@ -161,13 +161,15 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 | `save_document(id, revision, text)` | Require an open document ID and its last acknowledged revision. Rust checks the disk version and returns the saved revision. |
 | `reload_document(id)` | Reopen the current path with a fresh ID after the user confirms discarding edits. |
 | `close_document(id)` | Release one file after handling pending edits. |
-| `start_build(workspace, main, revisions, trust, progress)` | Check the selected target and saved revisions. Accept explicit trust for this session. Send `{ buildId, phase }` while running, then return `{ status, message, log, pdfId, diagnostics }`. |
+| `start_build(workspace, main, revisions, trust, progress)` | Check the selected target and saved revisions. Accept explicit trust for this session. Send `{ buildId, phase }` while running, then return `{ status, message, log, pdfId, diagnostics, unresolvedCitation }`. |
 | `cancel_build(buildId)` | Signal only the matching active job. Wait for the original build request to finish before starting another. |
 | `navigate(workspace, request)` | A `forward` request takes `pdfId`, `documentId`, and `line`. A `reverse` request takes `pdfId`, `page`, `x`, and `y`. A `labels` request takes `documentId`, `action`, `line`, `character`, `buffers`, and `trust`. The response kind is `page`, `source`, or `labels`. |
 | `read_preview(pdfId)` | Check the current successful output ID, reject links and invalid headers, and read up to 64 MiB without holding the session lock. Return a binary IPC response as an `ArrayBuffer`. Larger files can still be exported. |
 | `export_pdf(pdfId)` | Prompt for a new PDF filename. Recheck the retained output ID, stage a copy, and refuse to replace an existing file. Canceling returns false. |
 
 Each diagnostic contains `{ file, line, message, target }`. The file is untrusted display text. A target is `{ kind: "project", entry }`, `{ kind: "standalone" }`, or `null` for an unresolved path. Only the first two enable navigation.
+
+On success, `unresolvedCitation` holds the first [recognized citation key](latex.md#bibliographies) from the final engine log or `null`. Other statuses always return `null`. The worker reads the log before publishing the result. The UI displays the key as plain text in the status summary. The warning has no source path and leaves the PDF and SyncTeX map current.
 
 For replacement commands, `current` is the project ID, standalone document ID, or `null` at startup. Document replies contain `id`, `entry` (null for standalone files), `name`, display `path`, normalized `text`, `lineEnding`, `hasBom`, and `revision`. The host reports failures as `{ code, message, documentId? }`. The UI uses `conflict` to offer a confirmed reload. Replacing the workspace invalidates its IDs. Reloading a single document invalidates only that document's old ID.
 

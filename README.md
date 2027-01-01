@@ -4,7 +4,7 @@ TeXCraft Studio is a local LaTeX editor for desktop computers. Open a folder, ed
 
 **Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
 
-**Current status · H3** — Navigate between LaTeX source and a compiled PDF with SyncTeX. Complete a reference or open its definition with a local TexLab installation. Editing, compiling, and previewing work independently of TexLab.
+**Current status · H4.1** — Compile projects with BibTeX or Biber. If a citation stays unresolved after the final LaTeX pass, the build summary shows the first missing key. The current PDF remains available for preview, SyncTeX navigation, and export.
 
 ![TeXCraft Studio on Windows showing the circle geometry chapter beside its compiled PDF](docs/navigation.png)
 
@@ -38,6 +38,8 @@ After confirmation, TeXCraft Studio saves modified files, checks for conflicts, 
 
 Choose an underlined error to jump to the reported line, even in a closed chapter. Use **Build log** for the tool output. **Previous PDF** marks a preview that may be out of date. **Export PDF** saves the last successful result to a new filename. Export before closing the project, replacing it, or changing the main document. The app keeps build output temporarily.
 
+For bibliographies, install the [tools your document uses](docs/latex.md#bibliographies). Open the folder, select the main document, and edit the `.bib` file from the sidebar. Press `Ctrl+Enter` in that tab to save and rebuild. Try the [citation project](crates/texcraft-core/tests/fixtures/citations) with `main.tex` for BibTeX or `biber.tex` for Biber.
+
 ## Navigate a project
 
 - **Source to PDF** — After a successful build, place the cursor on a line and press `Ctrl+J` or choose **Show in PDF**. The preview highlights the matching position. Recompile after editing to refresh the map.
@@ -60,7 +62,7 @@ cargo test --workspace --locked
 
 The first workspace build fetches the locked Rust dependencies, including the desktop host. For the libraries alone, run `cargo test --locked -p texcraft-core -p texcraft-io`. See the [document API and file policy](docs/architecture.md#opening-and-saving-documents) for details.
 
-The quick run skips five integration tests. Run these with MiKTeX, latexmk, Perl, SyncTeX, and TexLab on PATH. If TexLab is unavailable, append `--skip texlab_completes` to the second command.
+The quick run skips nine integration tests. The full run uses MiKTeX, latexmk, Perl, BibTeX, Biber, biblatex, pdftotext, SyncTeX, and TexLab. If TexLab is unavailable, append `--skip texlab_completes` to the second command.
 
 ```sh
 cargo test --locked --test latexmk -- --ignored --test-threads=1
@@ -84,4 +86,4 @@ If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.m
 
 Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
 
-> Use $texcraft-latex and $texcraft-rust to start H4 from docs/roadmap.md. Add a BibTeX project fixture and verify a citation resolves on the final pass. Preserve the existing MiKTeX profile, offline settings, PDF preview, and SyncTeX pairing.
+> Use $texcraft-latex and $texcraft-rust for H4.2 from docs/roadmap.md. Verify a project with an included chapter, an image, and a generated index. Check the final PDF and keep generated files outside the source folder. Preserve the existing MiKTeX profile, offline settings, bibliography checks, and SyncTeX pairing.

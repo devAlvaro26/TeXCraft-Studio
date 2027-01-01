@@ -101,6 +101,23 @@ fn log_display_is_bounded_and_raw_bytes_are_preserved() {
 }
 
 #[test]
+fn citation_summary_is_bounded_and_independent_of_the_console_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("main.log");
+    let key = "é".repeat(90);
+    let warning = format!("LaTeX Warning: Citation '{key}' on page 2 undefined on input line 3.");
+    fs::write(dir.path().join("console.txt"), &warning).unwrap();
+    assert_eq!(first_unresolved_citation(&log), None);
+    fs::write(&log, "Output written on main.pdf").unwrap();
+    assert_eq!(first_unresolved_citation(&log), None);
+    fs::write(&log, format!("{warning}\r\n{}", "x".repeat(64 * 1024))).unwrap();
+    assert_eq!(
+        first_unresolved_citation(&log),
+        Some(format!("{}…", "é".repeat(80)))
+    );
+}
+
+#[test]
 fn expired_deadline_stops_before_spawning() {
     let dir = tempfile::tempdir().unwrap();
     let supervisor = Supervisor {
@@ -133,17 +150,23 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
         let directory = tempfile::tempdir().unwrap();
         let pdf = directory.path().join("main.pdf");
         fs::write(&pdf, b"%PDF-1.7").unwrap();
-        builds
+        let report = builds
             .finish(
                 &job,
                 Attempt {
                     directory: Some(directory),
-                    result: Ok(pdf),
+                    result: Ok(Compiled {
+                        pdf,
+                        unresolved_citation: (id == 1).then(|| "example".into()),
+                    }),
                     log: String::new(),
                 },
                 None,
             )
             .unwrap();
+        let json = serde_json::to_value(report).unwrap();
+        let expected = serde_json::json!((id == 1).then_some("example"));
+        assert_eq!(json.get("unresolvedCitation"), Some(&expected));
         assert_eq!(builds.current_output(id).is_ok(), id == 1);
         assert_eq!(builds.output(id).unwrap().preview().unwrap(), b"%PDF-1.7");
     }
@@ -230,4 +253,56 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     let result = builds.finish(&job, attempt, Some(&project)).unwrap();
     assert_eq!(result.status, "canceled", "{result:?}");
     assert_eq!(result.pdf_id, Some(1));
+}
+
+fn check_bibliography(filename: &str) {
+    let dir = tempfile::Builder::new()
+        .prefix("Computing history ")
+        .tempdir()
+        .unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/texcraft-core/tests/fixtures/citations");
+    let main = root.join(filename);
+    fs::copy(source.join(filename), &main).unwrap();
+    fs::create_dir(root.join("sources")).unwrap();
+    let library = root.join("sources/library.bib");
+    let entries = fs::read_to_string(source.join("sources/library.bib")).unwrap();
+    let mut builds = Builds::default();
+    for (id, database, expected) in [
+        (
+            1,
+            entries.replace("menabrea1843", "different"),
+            Some("menabrea1843"),
+        ),
+        (2, entries, None),
+    ] {
+        fs::write(&library, &database).unwrap();
+        let job = builds
+            .begin(id, root.clone(), main.clone(), id == 1)
+            .unwrap();
+        let result = builds.finish(&job, job.run(|_| {}), None).unwrap();
+        assert_eq!(result.status, "success", "{result:?}");
+        assert_eq!(result.pdf_id, Some(id));
+        assert_eq!(result.unresolved_citation.as_deref(), expected);
+        let out = builds.current_output(id).unwrap();
+        assert!(out.preview().unwrap().starts_with(b"%PDF-"));
+        assert!(out.pdf.with_extension("synctex.gz").exists());
+        let bbl = fs::read_to_string(out.pdf.with_extension("bbl")).unwrap();
+        assert_eq!(bbl.contains("Menabrea"), expected.is_none());
+        assert_eq!(fs::read_to_string(&library).unwrap(), database);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    }
+}
+
+#[test]
+#[ignore = "requires MiKTeX, latexmk, Perl and BibTeX"]
+fn bibtex_warns_about_a_missing_entry_until_the_database_is_fixed() {
+    check_bibliography("main.tex");
+}
+
+#[test]
+#[ignore = "requires MiKTeX, latexmk, Perl, biblatex and Biber"]
+fn biber_warns_about_a_missing_entry_until_the_database_is_fixed() {
+    check_bibliography("biber.tex");
 }
