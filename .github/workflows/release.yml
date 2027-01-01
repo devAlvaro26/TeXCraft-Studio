@@ -58,14 +58,14 @@ jobs:
       - name: Install on the disposable runner and check the installed executable
         timeout-minutes: 5
         run: |
+          node --test apps/desktop/scripts/verify-installed-binary.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = Get-Item -Path 'target/release-assets/*_x64-setup.exe'
           $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Setup exited with code $($process.ExitCode)." }
           $installed = Join-Path $env:LOCALAPPDATA 'TeXCraft Studio/texcraft-desktop.exe'
-          $expected = Get-FileHash -LiteralPath 'target/release/texcraft-desktop.exe'
-          if ((Get-FileHash -LiteralPath $installed).Hash -ne $expected.Hash) {
-            throw 'The installed executable differs from the release build.'
-          }
+          node apps/desktop/scripts/verify-installed-binary.mjs 'target/release/texcraft-desktop.exe' $installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
