@@ -45,11 +45,25 @@ export interface Diagnostic {
   target: { kind: 'project', entry: number } | { kind: 'standalone' } | null
 }
 
+export type Engine = 'pdflatex' | 'xelatex' | 'lualatex'
+
+export const ENGINES: readonly { id: Engine, label: string }[] = [
+  { id: 'pdflatex', label: 'pdfLaTeX' },
+  { id: 'xelatex', label: 'XeLaTeX' },
+  { id: 'lualatex', label: 'LuaLaTeX' },
+]
+
+export function engineLabel(engine: Engine) {
+  return ENGINES.find(item => item.id === engine)?.label ?? engine
+}
+
 export interface BuildReport {
   diagnostics: Diagnostic[]
   unresolvedCitation: string | null
   rejectedIndexEntries: number
   status: 'success' | 'failed' | 'setup' | 'canceled'
+  engine: Engine
+  distribution: string | null
   message: string
   log: string
   pdfId: number | null
@@ -74,9 +88,9 @@ export function asFailure(error: unknown): Failure {
 // Paths returned to the frontend are display text only. All commands refer
 // to the document selected by the native host, never to a user-supplied path.
 export const desktop = {
-  build: (workspace: number, main: number | null, revisions: [number, number][], trust: boolean,
+  build: (workspace: number, main: number | null, engine: Engine, revisions: [number, number][], trust: boolean,
     notify: (progress: Progress) => void) =>
-    invoke<BuildReport>('start_build', { workspace, main, revisions, trust, progress: new Channel<Progress>(notify) }),
+    invoke<BuildReport>('start_build', { workspace, main, engine, revisions, trust, progress: new Channel<Progress>(notify) }),
   cancelBuild: (buildId: number) => invoke<void>('cancel_build', { buildId }),
   navigate: (workspace: number, request: Navigation) => invoke<Destination>('navigate', { workspace, request }),
   readPreview: (pdfId: number) => invoke<ArrayBuffer>('read_preview', { pdfId }),

@@ -1,6 +1,6 @@
 * { box-sizing: border-box }
 body { margin: 0; font: 14px/1.5 "Segoe UI", system-ui, sans-serif }
-button, input { font: inherit }
+button, input, select { font: inherit }
 button {
   background: none;
   border: none;
@@ -310,6 +310,7 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
   .toolbar { padding-inline: 10px }
   .workbench.expanded { grid-template-columns: 185px minmax(0, 1fr) }
   .toolbar .button { padding-inline: 9px }
+  .engine-select { padding-inline: 6px }
   .editor-tools { padding-inline: 6px; gap: 2px }
   .file-tab { padding-inline: 8px; gap: 5px }
   .status { gap: 12px; padding-inline: 10px }
@@ -320,6 +321,10 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
 }
 @media (max-width: 560px) {
   .brand span, .toolbar .button span, .encoding, .language, .divider { display: none }
+  .toolbar { gap: 4px; padding-inline: 8px }
+  .toolbar .button { padding-inline: 7px }
+  .compile { min-width: 0 }
+  .engine-select { padding-inline: 5px; font-size: 13px }
   .workbench.expanded { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 34%) minmax(0, 1fr) }
   aside { border-right: none; border-bottom: 1px solid var(--line) }
   aside h2 { height: 32px }
@@ -339,6 +344,19 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
   .example { margin-top: 8px }
 }
 .toolbar .quiet { padding-inline: 10px }
+.engine-select {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 500;
+  flex: none;
+}
+.engine-select option { background: var(--bg) }
+.engine-select:disabled { opacity: .46; cursor: default }
+.engine-select:not(:disabled):hover { background: var(--hover) }
 .compile { min-width: 108px }
 .build-panel { flex: none; max-height: 36vh; overflow: auto; border-top: 1px solid var(--line); background: var(--sidebar); font-size: 13px }
 .build-summary, .build-result { display: flex; align-items: center; gap: 8px }
@@ -382,6 +400,7 @@ dl > div { border-bottom: 1px solid var(--line); padding-block: 8px }
 @media (max-width: 480px) {
   .toolbar { gap: 2px; padding-inline: 5px }
   .toolbar .button { padding-inline: 6px }
+  .engine-select { padding-inline: 4px; font-size: 12px }
   .compile { min-width: 0 }
   .project-name { min-width: 32px }
   .project-name span { display: none }

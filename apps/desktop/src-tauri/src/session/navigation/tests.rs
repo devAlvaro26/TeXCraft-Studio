@@ -92,7 +92,13 @@ fn synctex_round_trip_on_page_two_and_missing_map() {
     let chapter = s.open_entry(workspace, 1).unwrap();
     s.set_main(workspace, main.id).unwrap();
     let job = s
-        .start_build(workspace, Some(0), &[(main.id, 0), (chapter.id, 0)], true)
+        .start_build(
+            workspace,
+            Some(0),
+            texcraft_core::Engine::PdfLaTeX,
+            &[(main.id, 0), (chapter.id, 0)],
+            true,
+        )
         .unwrap();
     let report = s.finish_build(&job, job.run(|_| {})).unwrap();
     let pdf_id = job.id;

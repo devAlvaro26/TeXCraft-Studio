@@ -8,16 +8,26 @@ fn trust_main_and_revision_checks_precede_process_execution() {
     fs::write(&path, "Draft").unwrap();
     let mut builds = Builds::default();
     let root = dir.path().to_owned();
-    assert!(builds.begin(1, root.clone(), path.clone(), false).is_err());
+    assert!(
+        builds
+            .begin(1, root.clone(), path.clone(), Engine::PdfLaTeX, false)
+            .is_err()
+    );
     for name in ["-rc.tex", "file.bib", "bad&name.tex"] {
         assert!(
             builds
-                .begin(1, root.clone(), root.join(name), true)
+                .begin(1, root.clone(), root.join(name), Engine::PdfLaTeX, true)
                 .is_err()
         );
     }
-    let job = builds.begin(1, root.clone(), path.clone(), true).unwrap();
-    assert!(builds.begin(2, root, path.clone(), true).is_err());
+    let job = builds
+        .begin(1, root.clone(), path.clone(), Engine::PdfLaTeX, true)
+        .unwrap();
+    assert!(
+        builds
+            .begin(2, root, path.clone(), Engine::PdfLaTeX, true)
+            .is_err()
+    );
     assert!(builds.cancel(2).is_err());
     assert!(!job.canceled.load(Ordering::Acquire));
     builds.cancel(1).unwrap();
@@ -27,6 +37,7 @@ fn trust_main_and_revision_checks_precede_process_execution() {
             &job,
             Attempt {
                 directory: None,
+                distribution: None,
                 result: Ok(Compiled {
                     pdf: job.main.with_extension("pdf"),
                     warnings: BuildWarnings {
@@ -40,58 +51,284 @@ fn trust_main_and_revision_checks_precede_process_execution() {
         )
         .unwrap();
     assert_eq!(report.status, "canceled");
+    assert_eq!(report.engine, BuildEngine::PdfLaTeX);
     assert_eq!(report.warnings.rejected_index_entries, 0);
     assert_eq!(report.warnings.unresolved_citation, None);
 
     let mut session = Session::default();
     let project = session.open_project(None, dir.path()).unwrap();
-    assert!(session.start_build(project.id, None, &[], true).is_err());
+    assert!(
+        session
+            .start_build(project.id, None, Engine::PdfLaTeX, &[], true)
+            .is_err()
+    );
     session.close_project(project.id).unwrap();
     let id = session.open(None, &path).unwrap().id;
-    assert!(session.start_build(id, None, &[(id, 1)], true).is_err());
-    assert!(session.start_build(id, None, &[(id, 0)], false).is_err());
+    assert!(
+        session
+            .start_build(id, None, Engine::PdfLaTeX, &[(id, 1)], true)
+            .is_err()
+    );
+    assert!(
+        session
+            .start_build(id, None, Engine::PdfLaTeX, &[(id, 0)], false)
+            .is_err()
+    );
     session.builds.idle().unwrap();
     fs::write(&path, "External edit").unwrap();
-    assert!(session.start_build(id, None, &[(id, 0)], true).is_err());
+    assert!(
+        session
+            .start_build(id, None, Engine::PdfLaTeX, &[(id, 0)], true)
+            .is_err()
+    );
     assert_eq!(fs::read(path).unwrap(), b"External edit");
+}
+
+#[test]
+fn build_engine_serde_and_default_match_bridge_contract() {
+    assert_eq!(BuildEngine::default(), BuildEngine::PdfLaTeX);
+    for (wire, expected, core) in [
+        ("\"pdflatex\"", BuildEngine::PdfLaTeX, Engine::PdfLaTeX),
+        ("\"xelatex\"", BuildEngine::XeLaTeX, Engine::XeLaTeX),
+        ("\"lualatex\"", BuildEngine::LuaLaTeX, Engine::LuaLaTeX),
+    ] {
+        let parsed: BuildEngine = serde_json::from_str(wire).unwrap();
+        assert_eq!(parsed, expected);
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), wire);
+        assert_eq!(Engine::from(parsed), core);
+        assert_eq!(BuildEngine::from(core), parsed);
+    }
+    for invalid in ["\"latex\"", "\"pdftex\"", "\"xelatex --shell-escape\""] {
+        assert!(serde_json::from_str::<BuildEngine>(invalid).is_err());
+    }
 }
 
 #[test]
 fn tool_detection_excludes_the_project_and_reports_missing_programs() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    fs::write(
-        root.join(format!("pdflatex{}", std::env::consts::EXE_SUFFIX)),
-        "",
-    )
-    .unwrap();
-    let mut supervisor = Supervisor {
-        directory: &root,
-        search: root.as_os_str().into(),
-        canceled: &AtomicBool::new(false),
-        deadline: Instant::now() + Duration::from_secs(2),
-    };
-    assert!(
-        matches!(supervisor.check_tools(&root), Err(BuildError::Setup(msg)) if msg.contains("MiKTeX"))
-    );
-    let tools = tempfile::tempdir().unwrap();
-    supervisor.search = tools.path().as_os_str().into();
+    for engine in [Engine::PdfLaTeX, Engine::XeLaTeX, Engine::LuaLaTeX] {
+        fs::write(
+            root.join(format!(
+                "{}{}",
+                engine.program(),
+                std::env::consts::EXE_SUFFIX
+            )),
+            "",
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                process::discover_tools(root.as_os_str(), &root, engine),
+                Err(BuildError::Setup(msg)) if msg.contains(engine.label())
+            ),
+            "project-local {} must be ignored",
+            engine.program()
+        );
+    }
+
     // These placeholders exercise discovery only. No process may start until all tools resolve.
-    for (name, missing) in [
-        ("pdflatex", "kpsewhich"),
-        ("kpsewhich", "latexmk"),
-        ("latexmk", "Perl"),
-    ] {
+    for engine in [Engine::PdfLaTeX, Engine::XeLaTeX, Engine::LuaLaTeX] {
+        let tools = tempfile::tempdir().unwrap();
+        fs::write(
+            tools.path().join(format!(
+                "{}{}",
+                engine.program(),
+                std::env::consts::EXE_SUFFIX
+            )),
+            "",
+        )
+        .unwrap();
+        assert!(matches!(
+            process::discover_tools(tools.path().as_os_str(), &root, engine),
+            Err(BuildError::Setup(msg)) if msg.contains("kpsewhich")
+        ));
         fs::write(
             tools
+                .path()
+                .join(format!("kpsewhich{}", std::env::consts::EXE_SUFFIX)),
+            "",
+        )
+        .unwrap();
+        assert!(matches!(
+            process::discover_tools(tools.path().as_os_str(), &root, engine),
+            Err(BuildError::Setup(msg)) if msg.contains("latexmk")
+        ));
+        fs::write(
+            tools
+                .path()
+                .join(format!("latexmk{}", std::env::consts::EXE_SUFFIX)),
+            "",
+        )
+        .unwrap();
+        let found = process::discover_tools(tools.path().as_os_str(), &root, engine).unwrap();
+        assert_eq!(found.perl, None);
+    }
+
+    // Prefer companion tools from the selected engine's own directory on mixed PATHs.
+    let miktex = tempfile::tempdir().unwrap();
+    let texlive = tempfile::tempdir().unwrap();
+    for name in ["pdflatex", "kpsewhich", "latexmk"] {
+        fs::write(
+            miktex
                 .path()
                 .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
             "",
         )
         .unwrap();
-        assert!(
-            matches!(supervisor.check_tools(&root), Err(BuildError::Setup(msg)) if msg.contains(missing))
-        );
+    }
+    for name in ["xelatex", "kpsewhich", "latexmk"] {
+        fs::write(
+            texlive
+                .path()
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+            "",
+        )
+        .unwrap();
+    }
+    let mixed = std::env::join_paths([miktex.path(), texlive.path()]).unwrap();
+    let found = process::discover_tools(&mixed, &root, Engine::XeLaTeX).unwrap();
+    assert_eq!(found.engine.parent(), Some(texlive.path()));
+    assert_eq!(found.kpsewhich.parent(), Some(texlive.path()));
+    assert_eq!(found.latexmk.parent(), Some(texlive.path()));
+    let first_dir = std::env::split_paths(&found.search).next().unwrap();
+    assert_eq!(first_dir, texlive.path());
+}
+
+#[test]
+fn profile_validation_supports_miktex_and_texlive_across_all_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let tools_with_perl = process::DiscoveredTools {
+        engine: dir.path().join("engine"),
+        kpsewhich: dir.path().join("kpsewhich"),
+        latexmk: dir.path().join("latexmk"),
+        perl: Some(dir.path().join("perl")),
+        search: dir.path().as_os_str().into(),
+    };
+    let tools_without_perl = process::DiscoveredTools {
+        engine: dir.path().join("engine"),
+        kpsewhich: dir.path().join("kpsewhich"),
+        latexmk: dir.path().join("latexmk"),
+        perl: None,
+        search: dir.path().as_os_str().into(),
+    };
+
+    for (distribution, banner, tools) in [
+        (
+            Distribution::MiKTeX,
+            "MiKTeX-pdfTeX 4.27 (MiKTeX 26.5)",
+            &tools_with_perl,
+        ),
+        (
+            Distribution::TeXLive,
+            "XeTeX 3.141592653-2.6-0.999996 (TeX Live 2025)",
+            &tools_without_perl,
+        ),
+    ] {
+        for engine in [Engine::PdfLaTeX, Engine::XeLaTeX, Engine::LuaLaTeX] {
+            let mut probed = Vec::new();
+            let checked = process::verify_profile(tools, engine, |_, args, name, _| {
+                probed.push((
+                    name.to_owned(),
+                    args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+                ));
+                Ok(match name {
+                    "engine.txt" => banner.to_owned(),
+                    "format.txt" => format!("/texmf/web2c/{}", engine.format_file()),
+                    _ => "ok".to_owned(),
+                })
+            })
+            .unwrap();
+            assert_eq!(checked.distribution, distribution);
+            let format_arg = format!("--engine={}", engine.format_engine());
+            assert!(probed.iter().any(|(name, args)| {
+                name == "format.txt" && args == &[format_arg.as_str(), engine.format_file()]
+            }));
+            assert_eq!(
+                probed.iter().any(|(name, _)| name == "perl.txt"),
+                distribution == Distribution::MiKTeX
+            );
+
+            // Missing format produces a distribution- and engine-specific kpsewhich hint.
+            let missing_fmt = process::verify_profile(tools, engine, |_, _, name, _| {
+                Ok(match name {
+                    "engine.txt" => banner.to_owned(),
+                    "format.txt" => String::new(),
+                    _ => "ok".to_owned(),
+                })
+            });
+            assert!(matches!(
+                missing_fmt,
+                Err(BuildError::Setup(msg))
+                    if msg.contains(engine.format_file())
+                        && msg.contains(engine.format_engine())
+                        && msg.contains(distribution.label())
+            ));
+        }
+    }
+
+    // MiKTeX fails before format/latexmk probes when Perl is missing.
+    let miktex_no_perl =
+        process::verify_profile(&tools_without_perl, Engine::PdfLaTeX, |_, _, name, _| {
+            assert_eq!(name, "engine.txt");
+            Ok("MiKTeX-pdfTeX 4.27 (MiKTeX 26.5)".into())
+        });
+    assert!(matches!(miktex_no_perl, Err(BuildError::Setup(msg)) if msg.contains("Perl")));
+
+    // TeX Live without external Perl reports latexmk and Perl if latexmk -norc -v fails.
+    let texlive_bad_latexmk = process::verify_profile(
+        &tools_without_perl,
+        Engine::XeLaTeX,
+        |_, _, name, hint| match name {
+            "engine.txt" => Ok("XeTeX (TeX Live 2025)".into()),
+            "format.txt" => Ok("/usr/local/texlive/xelatex.fmt".into()),
+            "latexmk.txt" => Err(BuildError::Setup(hint())),
+            _ => unreachable!("{name}"),
+        },
+    );
+    assert!(matches!(
+        texlive_bad_latexmk,
+        Err(BuildError::Setup(msg)) if msg.contains("TeX Live") && msg.contains("Perl")
+    ));
+
+    // Unrecognized distribution is rejected clearly.
+    let unknown = process::verify_profile(&tools_with_perl, Engine::LuaLaTeX, |_, _, _, _| {
+        Ok("CustomTeX 1.0".into())
+    });
+    assert!(matches!(
+        unknown,
+        Err(BuildError::Setup(msg)) if msg.contains("LuaLaTeX") && msg.contains("TeX Live")
+    ));
+}
+
+#[test]
+fn build_command_applies_distribution_options_and_env() {
+    let out = Path::new("/tmp/out");
+    for distribution in [Distribution::MiKTeX, Distribution::TeXLive] {
+        for engine in [Engine::PdfLaTeX, Engine::XeLaTeX, Engine::LuaLaTeX] {
+            let cmd = build_command(
+                Path::new("latexmk"),
+                distribution,
+                engine,
+                out,
+                OsStr::new("main.tex"),
+            );
+            let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+            for expected in latexmk_options(distribution, engine) {
+                assert!(args.iter().any(|arg| arg == expected), "{args:?}");
+            }
+            assert_eq!(args.last().map(|s| s.as_ref()), Some("main.tex"));
+            let envs: Vec<_> = cmd
+                .get_envs()
+                .map(|(k, v)| (k.to_str().unwrap(), v.and_then(|s| s.to_str())))
+                .collect();
+            match distribution {
+                Distribution::MiKTeX => assert!(envs.is_empty(), "{envs:?}"),
+                Distribution::TeXLive => {
+                    assert_eq!(envs, vec![("max_print_line", Some("4096"))]);
+                }
+            }
+        }
     }
 }
 
@@ -149,6 +386,7 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
                 id,
                 root.path().to_owned(),
                 root.path().join("main.tex"),
+                Engine::PdfLaTeX,
                 true,
             )
             .unwrap();
@@ -163,6 +401,7 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
                 &job,
                 Attempt {
                     directory: Some(directory),
+                    distribution: Some(Distribution::TeXLive),
                     result: Ok(Compiled {
                         pdf,
                         warnings: BuildWarnings {
@@ -176,6 +415,8 @@ fn preview_requires_the_retained_id_and_a_readable_bounded_pdf() {
             )
             .unwrap();
         let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["engine"], "pdflatex");
+        assert_eq!(json["distribution"], "TeX Live");
         let expected = serde_json::json!((id == 1).then_some("example"));
         assert_eq!(json.get("unresolvedCitation"), Some(&expected));
         assert_eq!(json["rejectedIndexEntries"], id - 1);
@@ -213,7 +454,9 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     fs::write(root.join("main.pdf"), "Existing PDF").unwrap();
     let mut builds = Builds::default();
     let (project, _) = Project::scan(10, &root).unwrap();
-    let job = builds.begin(1, root.clone(), main.clone(), true).unwrap();
+    let job = builds
+        .begin(1, root.clone(), main.clone(), Engine::PdfLaTeX, true)
+        .unwrap();
     let result = builds
         .finish(&job, job.run(|_| {}), Some(&project))
         .unwrap();
@@ -231,7 +474,9 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
         "\\section{Data}\n\\TeXCraftUndefined\n",
     )
     .unwrap();
-    let job = builds.begin(2, root.clone(), main.clone(), false).unwrap();
+    let job = builds
+        .begin(2, root.clone(), main.clone(), Engine::PdfLaTeX, false)
+        .unwrap();
     let result = builds
         .finish(&job, job.run(|_| {}), Some(&project))
         .unwrap();
@@ -252,7 +497,9 @@ fn build_keeps_the_last_pdf_after_document_errors_and_cancellation() {
     );
     assert_eq!(result.pdf_id, Some(1));
 
-    let job = builds.begin(3, root, main, false).unwrap();
+    let job = builds
+        .begin(3, root, main, Engine::PdfLaTeX, false)
+        .unwrap();
     let attempt = job.run(|progress| {
         if progress.phase == "compiling" {
             let canceled = job.canceled.clone();
@@ -291,7 +538,7 @@ fn check_bibliography(filename: &str) {
     ] {
         fs::write(&library, &database).unwrap();
         let job = builds
-            .begin(id, root.clone(), main.clone(), id == 1)
+            .begin(id, root.clone(), main.clone(), Engine::PdfLaTeX, id == 1)
             .unwrap();
         let result = builds.finish(&job, job.run(|_| {}), None).unwrap();
         assert_eq!(result.status, "success", "{result:?}");
@@ -348,7 +595,7 @@ fn illustrated_build_isolates_outputs_and_reports_rejected_index_entries() {
     let mut compile = |id, text: &str| {
         fs::write(&chapter, text).unwrap();
         let job = builds
-            .begin(id, root.clone(), main.clone(), id == 1)
+            .begin(id, root.clone(), main.clone(), Engine::PdfLaTeX, id == 1)
             .unwrap();
         let report = builds
             .finish(&job, job.run(|_| {}), Some(&project))
@@ -417,4 +664,215 @@ fn illustrated_build_isolates_outputs_and_reports_rejected_index_entries() {
         index.contains(r"\item amplitude, 2") && index.contains(r"\item sampling, 1, 2"),
         "{index}"
     );
+}
+
+#[test]
+#[ignore = "requires MiKTeX or TeX Live with pdfLaTeX, XeLaTeX, LuaLaTeX, fontspec, lmodern, latexmk and SyncTeX"]
+fn engine_selection_builds_fonts_preserves_pairing_and_reports_missing_dependencies() {
+    use crate::session::navigation::Match;
+
+    let dir = tempfile::Builder::new()
+        .prefix("Typography résumé ")
+        .tempdir()
+        .unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/texcraft-core/tests/fixtures/fonts");
+    let pdflatex_main = root.join("pdflatex.tex");
+    let unicode_main = root.join("unicode.tex");
+    let specimen = root.join("sections/specimen.tex");
+    fs::create_dir(root.join("sections")).unwrap();
+    fs::copy(sample.join("pdflatex.tex"), &pdflatex_main).unwrap();
+    let unicode_original = fs::read_to_string(sample.join("unicode.tex")).unwrap();
+    fs::write(&unicode_main, &unicode_original).unwrap();
+    fs::copy(sample.join("sections/specimen.tex"), &specimen).unwrap();
+
+    let (project, _) = Project::scan(10, &root).unwrap();
+    let specimen_entry = project.entry_for(&specimen).unwrap();
+    let unicode_entry = project.entry_for(&unicode_main).unwrap();
+    let mut builds = Builds::default();
+    let canceled = AtomicBool::new(false);
+
+    let check_synctex = |output: &Output| {
+        let page = output
+            .locate(
+                &synctex::Query::Source {
+                    path: specimen.clone(),
+                    line: 2,
+                },
+                &canceled,
+            )
+            .unwrap();
+        let Match::Page { page, x, y } = page else {
+            panic!("Expected SyncTeX page hit");
+        };
+        assert_eq!(page, 1);
+        let source = output
+            .locate(
+                &synctex::Query::Page(texcraft_core::PdfPoint::new(page, x, y).unwrap()),
+                &canceled,
+            )
+            .unwrap();
+        let Match::Source { path, line, .. } = source else {
+            panic!("Expected SyncTeX source hit");
+        };
+        assert_eq!(line, 2);
+        assert_eq!(
+            Target::resolve(&output.root, &output.main, &path, Some(&project)),
+            Some(Target::Project {
+                entry: specimen_entry
+            })
+        );
+    };
+
+    // 1. Default pdfLaTeX succeeds on the T1/lmodern document and pairs PDF + SyncTeX.
+    let job = builds
+        .begin(
+            1,
+            root.clone(),
+            pdflatex_main.clone(),
+            Engine::PdfLaTeX,
+            true,
+        )
+        .unwrap();
+    let report = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(report.status, "success", "{report:?}");
+    assert_eq!(report.engine, BuildEngine::PdfLaTeX);
+    assert!(report.distribution.is_some());
+    check_synctex(&builds.current_output(1).unwrap());
+
+    // 2. Compiling fontspec with pdfLaTeX fails cleanly while preserving trust and previous PDF.
+    let job = builds
+        .begin(
+            2,
+            root.clone(),
+            unicode_main.clone(),
+            Engine::PdfLaTeX,
+            false,
+        )
+        .unwrap();
+    let report = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(report.status, "failed", "{report:?}");
+    assert_eq!(report.pdf_id, Some(1));
+    assert!(report.diagnostics.iter().any(|diag| {
+        diag.target.is_none()
+            && diag
+                .message
+                .contains("fontspec package requires either XeTeX or LuaTeX")
+    }));
+    assert!(builds.current_output(1).is_err());
+    assert!(
+        builds
+            .output(1)
+            .unwrap()
+            .preview()
+            .unwrap()
+            .starts_with(b"%PDF-")
+    );
+
+    // 3. Switching to XeLaTeX succeeds without re-prompting for trust and refreshes SyncTeX.
+    let job = builds
+        .begin(
+            3,
+            root.clone(),
+            unicode_main.clone(),
+            Engine::XeLaTeX,
+            false,
+        )
+        .unwrap();
+    let report = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(report.status, "success", "{report:?}");
+    assert_eq!(report.engine, BuildEngine::XeLaTeX);
+    assert_eq!(report.pdf_id, Some(3));
+    assert!(builds.output(1).is_err());
+    check_synctex(&builds.current_output(3).unwrap());
+
+    // 4. Switching to LuaLaTeX succeeds with a fresh paired PDF + SyncTeX output.
+    let job = builds
+        .begin(
+            4,
+            root.clone(),
+            unicode_main.clone(),
+            Engine::LuaLaTeX,
+            false,
+        )
+        .unwrap();
+    let report = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(report.status, "success", "{report:?}");
+    assert_eq!(report.engine, BuildEngine::LuaLaTeX);
+    assert_eq!(report.pdf_id, Some(4));
+    assert!(builds.output(3).is_err());
+    check_synctex(&builds.current_output(4).unwrap());
+
+    // 5. Missing font fails offline with a project diagnostic and preserves the previous PDF.
+    fs::write(
+        &unicode_main,
+        unicode_original.replace("lmroman10-regular.otf", "TeXCraftMissingFont"),
+    )
+    .unwrap();
+    let job = builds
+        .begin(
+            5,
+            root.clone(),
+            unicode_main.clone(),
+            Engine::LuaLaTeX,
+            false,
+        )
+        .unwrap();
+    let report = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(report.status, "failed", "{report:?}");
+    assert_eq!(report.pdf_id, Some(4));
+    assert!(report.diagnostics.iter().any(|diag| {
+        diag.target
+            == Some(Target::Project {
+                entry: unicode_entry,
+            })
+            && diag.message.contains("TeXCraftMissingFont")
+    }));
+    assert!(builds.current_output(4).is_err());
+    assert!(
+        builds
+            .output(4)
+            .unwrap()
+            .preview()
+            .unwrap()
+            .starts_with(b"%PDF-")
+    );
+
+    // 6. Missing package fails offline with a project diagnostic and leaves the project clean.
+    fs::write(
+        &unicode_main,
+        unicode_original.replace(
+            "\\usepackage{fontspec}",
+            "\\usepackage{texcraftmissingpkg}\n\\usepackage{fontspec}",
+        ),
+    )
+    .unwrap();
+    let job = builds
+        .begin(6, root.clone(), unicode_main, Engine::XeLaTeX, false)
+        .unwrap();
+    let report = builds
+        .finish(&job, job.run(|_| {}), Some(&project))
+        .unwrap();
+    assert_eq!(report.status, "failed", "{report:?}");
+    assert_eq!(report.pdf_id, Some(4));
+    assert!(report.diagnostics.iter().any(|diag| {
+        diag.target
+            == Some(Target::Project {
+                entry: unicode_entry,
+            })
+            && diag.message.contains("texcraftmissingpkg.sty")
+    }));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(root.join("sections")).unwrap().count(), 1);
 }

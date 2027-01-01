@@ -96,7 +96,9 @@ mod tests {
         let chapter = root.join("First chapter.tex");
         fs::write(&chapter, "Data").unwrap();
         let (project, _) = Project::scan(1, &root).unwrap();
-        let job = Builds::default().begin(2, root, main, true).unwrap();
+        let job = Builds::default()
+            .begin(2, root, main, texcraft_core::Engine::PdfLaTeX, true)
+            .unwrap();
         let resolve = |file: &str, project| {
             Diagnostic::resolve(
                 FileDiagnostic {

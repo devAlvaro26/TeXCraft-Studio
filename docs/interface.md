@@ -61,6 +61,14 @@ Progress uses a labeled indeterminate indicator and a status message. The log op
 
 ![An included chapter and its sampled sine wave in the Windows PDF preview](illustrated.png)
 
+#### Build profiles and fonts check
+
+1. Copy the [fonts project](../crates/texcraft-core/tests/fixtures/fonts) to a temporary folder and open it. Confirm the toolbar **LaTeX engine** selector defaults to **pdfLaTeX**. Choose `pdflatex.tex` as **Main document**, compile, confirm trust, and check the Typeface specimen PDF and SyncTeX navigation from `sections/specimen.tex` line 2.
+2. Choose `unicode.tex` as **Main document** and compile with **pdfLaTeX**. Verify the build fails with the `fontspec` engine message in plain text without opening files outside the project or re-prompting for trust.
+3. Switch the **LaTeX engine** selector to **XeLaTeX** and compile. Verify the selector disables during the build, the progress message names XeLaTeX, the PDF renders `Résumé: Sans-serif caption — mono_code`, and SyncTeX navigates `sections/specimen.tex` in both directions.
+4. Switch to **LuaLaTeX**. Confirm the summary notes `Engine changed since build` while keeping the XeLaTeX preview readable. Compile and verify the preview updates and the note clears.
+5. Replace `lmroman10-regular.otf` with `TeXCraftMissingFont` and compile. Verify the previous PDF stays readable, the clickable error mentions `TeXCraftMissingFont`, and activating it moves the cursor to `unicode.tex`. Repeat with `\usepackage{texcraftmissingpkg}`, then close the project and confirm a new workspace starts on **pdfLaTeX**.
+
 #### Preview check
 
 1. Use the disposable reference project from the [build check](#build-check). Compile from `parts/data.tex` and look for the edited formula and the reference to Section 1 in the preview. Check that the editor keeps focus. Press `F6` to focus the preview, zoom in, and scroll horizontally and vertically.
@@ -124,6 +132,7 @@ SyncTeX positions can be approximate near floating figures. In the illustrated r
 | No project open | Offer keyboard and mouse access to opening a folder or document |
 | No build yet | Keep the editor usable and show how to generate a preview |
 | Document changed | Mark the unsaved tab and indicate when the PDF shows an older revision |
+| Engine changed since build | Note the engine change in the build summary while keeping the current PDF and SyncTeX map paired until you rebuild |
 | Build running | Keep the PDF visible, offer cancellation, and preserve focus |
 | PDF ready with an unresolved citation | Name the first recognized key in the summary and keep the new PDF available |
 | MakeIndex rejected entries | Show the count and keep the current PDF available. Include the transcript in the build log |

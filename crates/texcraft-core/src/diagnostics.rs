@@ -47,7 +47,22 @@ pub fn rejected_index_entries(transcript: &str) -> u32 {
 pub fn file_diagnostics(log: &str) -> Vec<FileDiagnostic> {
     let mut diagnostics = Vec::new();
     let mut lines = log.lines().peekable();
+    let mut pending_missing_file: Option<(String, usize)> = None;
     while let Some(mut line) = lines.next() {
+        let trimmed = line.trim();
+        if let Some(missing) = trimmed.strip_prefix("! LaTeX Error: File ")
+            && missing.contains(" not found.")
+        {
+            pending_missing_file = Some((trimmed.strip_prefix("! ").unwrap().to_owned(), 0));
+            continue;
+        }
+        if let Some((_, age)) = &mut pending_missing_file {
+            *age += 1;
+            if *age > 10 {
+                pending_missing_file = None;
+            }
+        }
+
         // MiKTeX's pdfTeX and LuaTeX wrap at 79 and 80 bytes respectively.
         // Bound reconstruction and keep adjacent diagnostics independent.
         let width = line.len();
@@ -65,11 +80,47 @@ pub fn file_diagnostics(log: &str) -> Vec<FileDiagnostic> {
             line = next;
             lines.next();
         }
-        if let Some(diagnostic) = parse_file_diagnostic(&record) {
+        if let Some(mut diagnostic) = parse_file_diagnostic(&record) {
+            if diagnostic.message == "Emergency stop." {
+                if let Some((missing, _)) = pending_missing_file.take() {
+                    diagnostic.message = missing;
+                }
+            } else {
+                pending_missing_file = None;
+            }
+            if let Some(prefix) = package_continuation_prefix(&diagnostic.message) {
+                while !diagnostic.message.ends_with(['.', ';', '!', '?'])
+                    && diagnostic.message.len() < 300
+                {
+                    let Some(&next) = lines.peek() else { break };
+                    let Some(tail) = next.strip_prefix(&prefix) else {
+                        break;
+                    };
+                    let tail = tail.trim();
+                    if tail.is_empty() {
+                        break;
+                    }
+                    diagnostic.message.push(' ');
+                    diagnostic.message.push_str(tail);
+                    lines.next();
+                }
+            }
             diagnostics.push(diagnostic);
         }
     }
     diagnostics
+}
+
+fn package_continuation_prefix(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("Fatal ").unwrap_or(message);
+    let rest = rest
+        .strip_prefix("Package ")
+        .or_else(|| rest.strip_prefix("Class "))?;
+    let (name, _) = rest.split_once(" Error:")?;
+    if name.is_empty() || name.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(format!("({name})"))
 }
 
 fn parse_file_diagnostic(record: &str) -> Option<FileDiagnostic> {
@@ -178,6 +229,56 @@ mod tests {
             parse_file_diagnostic("./parts/a.tex:1: Undefined control sequence.").unwrap();
         assert_eq!(diagnostic.file, "./parts/a.tex");
         assert_eq!(diagnostic.line.get(), 1);
+    }
+
+    #[test]
+    fn joins_package_error_continuations_and_missing_file_emergency_stops() {
+        let missing_font = concat!(
+            "missfont.tex:4: Package fontspec Error: \r\n",
+            "(fontspec)                The font \"TeXCraftMissingFont\" cannot be found;\r\n",
+            "(fontspec)                this may be but usually is not a fontspec bug.\r\n",
+        );
+        let diagnostics = file_diagnostics(missing_font);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].file, "missfont.tex");
+        assert_eq!(diagnostics[0].line.get(), 4);
+        assert_eq!(
+            diagnostics[0].message,
+            "Package fontspec Error: The font \"TeXCraftMissingFont\" cannot be found;"
+        );
+
+        let wrong_engine = concat!(
+            "C:\\TeX\\fontspec.sty:100: Fatal Package fontspec Error: The fontspec package requires either XeTeX or\n",
+            "(fontspec)                      LuaTeX.\n",
+            "(fontspec)                      \n",
+            "(fontspec)                      You must change your typesetting engine.\n",
+        );
+        let diagnostics = file_diagnostics(wrong_engine);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "Fatal Package fontspec Error: The fontspec package requires either XeTeX or LuaTeX."
+        );
+
+        let missing_pkg = concat!(
+            "! LaTeX Error: File `texcraftmissingpkg.sty' not found.\n\n",
+            "Type X to quit or <RETURN> to proceed,\n",
+            "or enter new name. (Default extension: sty)\n\n",
+            "Enter file name: \n",
+            "./misspkg.tex:3: Emergency stop.\n",
+        );
+        let diagnostics = file_diagnostics(missing_pkg);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].file, "./misspkg.tex");
+        assert_eq!(diagnostics[0].line.get(), 3);
+        assert_eq!(
+            diagnostics[0].message,
+            "LaTeX Error: File `texcraftmissingpkg.sty' not found."
+        );
+
+        // An unrelated Emergency stop keeps its own message.
+        let bare = file_diagnostics("main.tex:5: Emergency stop.\n");
+        assert_eq!(bare[0].message, "Emergency stop.");
     }
 
     #[test]

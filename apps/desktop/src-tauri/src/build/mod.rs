@@ -5,6 +5,7 @@ pub(crate) use diagnostic::Target;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -15,22 +16,51 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use texcraft_core::{
-    Distribution, Engine, FileDiagnostic, file_diagnostics, latexmk_options,
+    Distribution, Engine, FileDiagnostic, file_diagnostics, latexmk_env, latexmk_options,
     rejected_index_entries, undefined_citation,
 };
 
 use crate::project::{Project, is_link};
 use crate::session::Failure;
 use diagnostic::Diagnostic;
-use process::Supervisor;
+use process::{CheckedTools, Supervisor};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BuildEngine {
+    #[default]
+    PdfLaTeX,
+    XeLaTeX,
+    LuaLaTeX,
+}
+
+impl From<BuildEngine> for Engine {
+    fn from(engine: BuildEngine) -> Self {
+        match engine {
+            BuildEngine::PdfLaTeX => Self::PdfLaTeX,
+            BuildEngine::XeLaTeX => Self::XeLaTeX,
+            BuildEngine::LuaLaTeX => Self::LuaLaTeX,
+        }
+    }
+}
+
+impl From<Engine> for BuildEngine {
+    fn from(engine: Engine) -> Self {
+        match engine {
+            Engine::PdfLaTeX => Self::PdfLaTeX,
+            Engine::XeLaTeX => Self::XeLaTeX,
+            Engine::LuaLaTeX => Self::LuaLaTeX,
+        }
+    }
+}
 
 #[derive(Debug)]
 enum BuildError {
     Canceled,
-    Setup(&'static str),
+    Setup(String),
     Failed(String),
     Diagnostics(Vec<FileDiagnostic>),
 }
@@ -46,6 +76,8 @@ pub struct Progress {
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     status: &'static str,
+    engine: BuildEngine,
+    distribution: Option<&'static str>,
     message: String,
     log: String,
     pdf_id: Option<u32>,
@@ -180,6 +212,7 @@ impl Builds {
         id: u32,
         root: PathBuf,
         main: PathBuf,
+        engine: Engine,
         trust: bool,
     ) -> Result<Job, Failure> {
         self.idle()?;
@@ -199,6 +232,7 @@ impl Builds {
             id,
             root,
             main,
+            engine,
             canceled,
         })
     }
@@ -226,6 +260,7 @@ impl Builds {
             .ok_or_else(Failure::stale)?;
         let Attempt {
             directory,
+            distribution,
             result,
             log,
         } = attempt;
@@ -255,7 +290,7 @@ impl Builds {
                 self.last_failure = directory;
                 match error {
                     BuildError::Canceled => ("canceled", "Build canceled".into()),
-                    BuildError::Setup(hint) => ("setup", hint.into()),
+                    BuildError::Setup(hint) => ("setup", hint),
                     BuildError::Failed(message) => ("failed", message),
                     BuildError::Diagnostics(errors) => {
                         diagnostics = errors
@@ -269,6 +304,8 @@ impl Builds {
         };
         Ok(Report {
             status,
+            engine: job.engine.into(),
+            distribution: distribution.map(Distribution::label),
             message,
             log,
             diagnostics,
@@ -290,11 +327,13 @@ pub struct Job {
     pub id: u32,
     root: PathBuf,
     main: PathBuf,
+    engine: Engine,
     canceled: Arc<AtomicBool>,
 }
 
 pub struct Attempt {
     directory: Option<TempDir>,
+    distribution: Option<Distribution>,
     result: Result<Compiled, BuildError>,
     log: String,
 }
@@ -357,6 +396,7 @@ impl Job {
             Err(error) => {
                 return Attempt {
                     directory: None,
+                    distribution: None,
                     result: Err(error.into()),
                     log: String::new(),
                 };
@@ -369,10 +409,14 @@ impl Job {
             directory: out,
             search: std::env::var_os("PATH").unwrap_or_default(),
         };
-        let result = supervisor.check_tools(&self.root).and_then(|tool| {
-            notify("compiling");
-            self.compile(&supervisor, &tool)
-        });
+        let mut distribution = None;
+        let result = supervisor
+            .check_tools(&self.root, self.engine)
+            .and_then(|tools| {
+                distribution = Some(tools.distribution);
+                notify("compiling");
+                self.compile(&supervisor, &tools)
+            });
         let mut log = [
             "console.txt",
             "engine.txt",
@@ -404,29 +448,27 @@ impl Job {
         });
         Attempt {
             directory: Some(directory),
+            distribution,
             result,
             log,
         }
     }
 
-    fn compile(&self, supervisor: &Supervisor, latexmk: &Path) -> Result<PathBuf, BuildError> {
+    fn compile(
+        &self,
+        supervisor: &Supervisor,
+        tools: &CheckedTools,
+    ) -> Result<PathBuf, BuildError> {
         let out = supervisor.directory;
         let name = self
             .main
             .file_name()
-            .ok_or(BuildError::Setup("Choose the main document."))?;
+            .ok_or_else(|| BuildError::Setup("Choose the main document.".into()))?;
         let cwd = self
             .main
             .parent()
-            .ok_or(BuildError::Setup("Choose a project folder."))?;
-        let mut command = Command::new(latexmk);
-        command
-            .args(latexmk_options(Distribution::MiKTeX, Engine::PdfLaTeX))
-            .arg(format!(
-                "-outdir={}",
-                out.display().to_string().replace('\\', "/")
-            ))
-            .arg(name);
+            .ok_or_else(|| BuildError::Setup("Choose a project folder.".into()))?;
+        let command = build_command(&tools.latexmk, tools.distribution, self.engine, out, name);
         let status = supervisor.run(command, cwd, &out.join("console.txt"))?;
         let pdf = out.join(name).with_extension("pdf");
         if !status.success() {
@@ -451,6 +493,27 @@ impl Job {
         }
         Ok(pdf)
     }
+}
+
+fn build_command(
+    latexmk: &Path,
+    distribution: Distribution,
+    engine: Engine,
+    out: &Path,
+    name: &OsStr,
+) -> Command {
+    let mut command = Command::new(latexmk);
+    command
+        .args(latexmk_options(distribution, engine))
+        .arg(format!(
+            "-outdir={}",
+            out.display().to_string().replace('\\', "/")
+        ))
+        .arg(name);
+    for (key, value) in latexmk_env(distribution) {
+        command.env(key, value);
+    }
+    command
 }
 
 // The console includes transient warnings from earlier passes. Scan the

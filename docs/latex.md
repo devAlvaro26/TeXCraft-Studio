@@ -2,20 +2,21 @@
 
 ## What the core does today
 
-[The Rust core](../crates/texcraft-core/src/latexmk.rs) selects `latexmk` options for each distribution and engine. [The log parser](../crates/texcraft-core/src/diagnostics.rs) recognizes `file:line: message` records, preserves the colon in a Windows drive letter, and returns a positive line number. It tries to reconstruct paths wrapped at 79 or 80 bytes, the widths observed in MiKTeX. This heuristic may require checking the original log for other widths, encodings, or multiline messages. The [desktop compiler](../apps/desktop/src-tauri/src/build/mod.rs) uses this shared policy with MiKTeX and pdfLaTeX.
+[The Rust core](../crates/texcraft-core/src/latexmk.rs) detects MiKTeX or TeX Live from an engine's `--version` banner and selects `latexmk` options and environment overrides for each distribution and engine (`pdfLaTeX`, `XeLaTeX`, or `LuaLaTeX`). [The log parser](../crates/texcraft-core/src/diagnostics.rs) recognizes `file:line: message` records, preserves the colon in a Windows drive letter, joins `(package)` continuation lines for package/class errors such as `fontspec`, pairs `! LaTeX Error: File ... not found.` messages with the following `Emergency stop.` record, and returns a positive line number. It tries to reconstruct paths wrapped at 79 or 80 bytes, the widths observed in MiKTeX. This heuristic may require checking the original log for other widths, encodings, or multiline messages. The [desktop compiler](../apps/desktop/src-tauri/src/build/mod.rs) uses this shared policy across all three engines and both distributions.
 
 ## Desktop setup
 
-Choose **Compile** or press `Ctrl+Enter` in an open document or project. Check the target in the trust prompt. Only approve sources and included files that you trust. TeXCraft Studio remembers the decision for the current workspace in memory.
+Select **pdfLaTeX** (default), **XeLaTeX**, or **LuaLaTeX** in the toolbar, then choose **Compile** or press `Ctrl+Enter` in an open document or project. Check the target and engine in the trust prompt. Only approve sources and included files that you trust. TeXCraft Studio remembers the decision for the current workspace in memory, including across engine changes.
 
 | Report | What to check |
 | --- | --- |
-| MiKTeX or pdfLaTeX unavailable | Install MiKTeX and place its executable directory first on PATH. Check `pdflatex --version`. |
-| Missing Perl | Install Perl and add its bin directory to PATH. Check `perl -v`. On Windows the app also looks for Perl relative to Git on PATH. |
-| Missing or broken latexmk | Install the latexmk package using MiKTeX Console. Check `latexmk -norc -v`. |
-| Missing format | Prepare the pdfLaTeX format in MiKTeX Console. Check `kpsewhich --engine=pdftex pdflatex.fmt`. |
+| Engine unavailable | Install MiKTeX or TeX Live with the selected engine (`pdflatex`, `xelatex`, or `lualatex`) and place its bin directory first on PATH. Check `<engine> --version`. |
+| Unsupported distribution | Ensure the selected engine banner identifies MiKTeX or TeX Live and place that distribution first on PATH. |
+| Missing Perl | Required on PATH for MiKTeX (`perl -v`). On Windows the app also looks for Perl relative to Git on PATH. Windows TeX Live bundles its own Perl inside `tlpkg/tlperl`, verified through `latexmk -norc -v`. |
+| Missing or broken latexmk | Install `latexmk` in MiKTeX Console or TeX Live (plus Perl where required). Check `latexmk -norc -v`. |
+| Missing format | Prepare `<engine>.fmt` in MiKTeX Console or TeX Live. Check `kpsewhich --engine=<format-engine> <engine>.fmt` (`pdftex`/`pdflatex.fmt`, `xetex`/`xelatex.fmt`, `luahbtex`/`lualatex.fmt`). |
 
-Restart the app after changing PATH. **Retry** runs fresh checks. Git's bundled Perl is a fallback when a standalone Perl executable is missing. The host extends PATH only for its child processes. It never installs tools or changes the global environment.
+Restart the app after changing PATH. **Retry** runs fresh checks. On mixed PATHs, the host prefers `kpsewhich`, `latexmk`, and child process binaries from the selected engine's bin directory. Git's bundled Perl is a fallback when a standalone Perl executable is missing. The host extends PATH (and sets `max_print_line=4096` for TeX Live) only for its child processes. It never installs tools or changes the global environment.
 
 The host accepts main filenames ending in `.tex` or `.ltx` that contain letters, numbers, spaces, underscores, periods, parentheses, or hyphens. A leading hyphen is rejected so a filename cannot become an option. For a project, choose **Main document** before building. The active chapter does not change this target.
 
@@ -28,7 +29,16 @@ The host accepts main filenames ending in `.tex` or `.ltx` that contain letters,
 | BibTeX or Biber | Process the project's bibliography |
 | [SyncTeX](https://manpages.debian.org/testing/texlive-binaries/synctex.1.en.html) | Map source locations to PDF positions and back |
 
-All five core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 and latexmk 4.90**. Rust tests also cover argument selection for TeX Live. Running the full test matrix on an actual TeX Live installation is still pending.
+All seven core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 (`MiKTeX-pdfTeX 4.27`, `MiKTeX-XeTeX 4.18`, `LuaHBTeX 1.25.7`) and latexmk 4.90**. Rust unit tests also validate TeX Live detection, command options, `max_print_line=4096` environment overrides, mixed-PATH tool resolution, and bundled-Perl fallback. Running the live integration matrix on an actual TeX Live installation is still pending.
+
+## Build profiles and fonts
+
+The [fonts project](../crates/texcraft-core/tests/fixtures/fonts) pairs two main documents with one shared section (`sections/specimen.tex`):
+
+- **`pdflatex.tex`** loads `[T1]{fontenc}` and `lmodern`, embedding Type 1 Latin Modern roman, bold, sans-serif, and monospace fonts under **pdfLaTeX**.
+- **`unicode.tex`** loads `fontspec` and selects OpenType Latin Modern `.otf` files directly (`lmroman10-regular.otf`, `lmroman10-bold.otf`, `lmsans10-regular.otf`, and `lmmono10-regular.otf`), embedding `CID Type 0C` OpenType fonts under **XeLaTeX** and **LuaLaTeX** without relying on system font registration.
+
+Compiling `unicode.tex` with **pdfLaTeX** fails offline with `Fatal Package fontspec Error: The fontspec package requires either XeTeX or LuaTeX.` (plain-text diagnostic because `fontspec.sty` lives outside the project). Missing OpenType fonts (`\setmainfont{...}`), missing TFM fonts under pdfLaTeX, and missing `.sty` packages fail offline without invoking MiKTeX's automatic package installer and report project-scoped diagnostics when the error originates inside the workspace.
 
 ## Figures and indexes
 
@@ -62,8 +72,10 @@ For reference completion and definition jumps, put the [TexLab executable](https
 Check which programs PowerShell resolves. The latexmk executable can be present but fail to start if its [script interpreter is missing](https://miktex.org/kb/fix-script-engine-not-found).
 
 ```powershell
-Get-Command pdflatex, latexmk, synctex, perl, bibtex, biber, makeindex, pdftotext, pdfimages, texlab -ErrorAction SilentlyContinue
+Get-Command pdflatex, xelatex, lualatex, latexmk, kpsewhich, synctex, perl, bibtex, biber, makeindex, pdftotext, pdfimages, pdffonts, texlab -ErrorAction SilentlyContinue
 pdflatex --version
+xelatex --version
+lualatex --version
 latexmk -norc -v
 ```
 
@@ -89,13 +101,13 @@ try {
 }
 ```
 
-The full run requires the bibliography and index tools above, SyncTeX, and TexLab. The core tests also use `pdftotext` to check rendered references and `pdfimages -list` to verify the embedded plot. These PDF inspection tools are test dependencies only. The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
+The full run requires the bibliography, font, and index tools above, SyncTeX, and TexLab. The core tests also use `pdftotext` to check rendered references, `pdfimages -list` to verify the embedded plot, and `pdffonts` to inspect embedded Type 1 and OpenType fonts. These PDF inspection tools are test dependencies only. The test block assumes a standard Git installation. The desktop app discovers the Git executable through PATH.
 
 Append `--skip texlab_completes` to the desktop command if TexLab is unavailable. To skip a missing bibliography backend, append `--skip biber` or `--skip bibtex` to both test commands. Use `--skip illustrated` if the illustration or index prerequisites are missing.
 
-The default engine is `pdflatex`. To test another engine in the core fixtures, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default. The desktop test always uses MiKTeX and pdfLaTeX.
+The default engine is `pdflatex`. To test another engine in the core fixtures, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default. The desktop test suite exercises pdfLaTeX, XeLaTeX, and LuaLaTeX with the installed distribution (MiKTeX or TeX Live).
 
-**First use of MiKTeX.** Before starting latexmk, the tests run `kpsewhich` to check whether the engine format already exists. For LuaLaTeX, the command is `kpsewhich --engine=luahbtex lualatex.fmt`. If the format is missing, the test stops. MiKTeX's format builder can enable its own installer even when the engine receives `-disable-installer`. During the initial LuaLaTeX validation, this caused an automatic installation of `lua-uni-algos`. The desktop adapter checks the pdfLaTeX format before launching latexmk. Prepare formats and packages separately from routine builds. Engine options alone cannot guarantee offline operation.
+**First use of MiKTeX.** Before starting latexmk, the tests and desktop host run `kpsewhich` to check whether the selected engine's format already exists (`pdftex`/`pdflatex.fmt`, `xetex`/`xelatex.fmt`, or `luahbtex`/`lualatex.fmt`). If the format is missing, the build stops with setup guidance. MiKTeX's format builder can enable its own installer even when the engine receives `-disable-installer`. During the initial LuaLaTeX validation, this caused an automatic installation of `lua-uni-algos`. Prepare formats and packages separately from routine builds. Engine options alone cannot guarantee offline operation.
 
 ## What the fixtures verify
 
@@ -104,6 +116,7 @@ Each [core test](../crates/texcraft-core/tests/latexmk.rs) copies only its fixtu
 - **`references`** includes another file and contains a forward reference. The test checks the PDF header, the label in the auxiliary file, the absence of unresolved reference warnings in the final log, and the compressed SyncTeX map.
 - **`illustrated`** checks Figure 1.1 on page 2, the embedded 960 × 400 plot, and the page numbers in the generated index on page 3. The desktop test uses a path with spaces and accented characters. It checks a rejected entry, a repair, a missing image, and preservation of existing PDF, index, and chapter auxiliary files.
 - **`citations`** runs each main document separately. The tests check the generated bibliography, auxiliary citation record, final log, and SyncTeX map. They extract the text of the PDF and look for “paper [1].”, Menabrea, and 1843. The desktop tests also remove the matching key, verify the warning, and repair the database while keeping generated files outside the source folder.
+- **`fonts`** verifies Type 1 Latin Modern fonts under pdfLaTeX (`pdflatex.tex`) and OpenType `CID Type 0C` Latin Modern fonts under XeLaTeX and LuaLaTeX (`unicode.tex`), along with `pdftotext` text extraction and the compressed SyncTeX map. A companion test checks offline failure diagnostics for a missing package, a missing TFM or OpenType font, and `fontspec` compiled with pdfLaTeX. The desktop test exercises all three engines in one accented workspace path, checking trust preservation, fresh PDF and SyncTeX round trips, clickable missing-dependency diagnostics, and source folder isolation.
 - **`error`** includes an undefined command. The test expects a failure exit code and checks that the log identifies the actual file `parts/broken.tex`, line 2, and the expected message. Comparing the complete path catches truncated paths that still end in the right filename.
 
 The [desktop integration test](../apps/desktop/src-tauri/src/build/tests.rs) uses a separate temporary project. It checks PDF and SyncTeX output, export to a new file, protection of an existing PDF, matching a line 2 error to the correct catalog entry, cancellation, and byte-for-byte access to the previous PDF for preview.
@@ -137,4 +150,4 @@ The preview uses the last successful job's PDF. A failed or canceled job never r
 
 ## Remaining test coverage
 
-Test missing fonts and packages, engine-specific fonts, incremental builds, and TeX Live. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.
+Run the live integration matrix on an actual TeX Live installation and add incremental build coverage. Record the version, engine, and observable result for each case. Avoid byte-for-byte PDF comparisons when metadata or fonts may vary.

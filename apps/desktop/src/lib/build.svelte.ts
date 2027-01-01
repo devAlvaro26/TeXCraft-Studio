@@ -1,4 +1,4 @@
-import { asFailure, desktop, type BuildReport, type Failure } from './desktop'
+import { asFailure, desktop, type BuildReport, type Engine, type Failure } from './desktop'
 
 interface Request {
   workspace: number
@@ -11,6 +11,7 @@ interface Request {
 export class Build {
   phase = $state<'idle' | 'saving' | 'checking' | 'compiling' | 'canceling'>('idle')
   busy = $derived(this.phase !== 'idle')
+  engine = $state<Engine>('pdflatex')
   report: BuildReport | null = $state.raw(null)
   stale = $state(false)
   trusted = false
@@ -25,6 +26,7 @@ export class Build {
     this.report = null
     this.stale = false
     this.trusted = keepTrust && this.trusted
+    if (!keepTrust) this.engine = 'pdflatex'
   }
 
   start(request: Request) {
@@ -40,7 +42,7 @@ export class Build {
       if (!revisions || this.canceling()) return
       this.phase = 'checking'
       this.stale = false
-      this.report = await desktop.build(workspace, main, revisions, confirmed, progress => {
+      this.report = await desktop.build(workspace, main, this.engine, revisions, confirmed, progress => {
         // A message queued on an earlier channel must never retarget Cancel.
         if (finished) return
         this.trusted = true

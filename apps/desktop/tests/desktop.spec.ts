@@ -13,7 +13,7 @@ interface Host {
   finishWrite?: () => void
   closeWindow?: () => void
   destroyed: boolean
-  jobs: { main: unknown, trust: unknown, revisions: unknown }[]
+  jobs: { main: unknown, engine: unknown, trust: unknown, revisions: unknown }[]
   finishBuild?: (status: string) => void
   unresolvedCitation?: string
   rejectedIndexEntries?: number
@@ -85,8 +85,8 @@ test.beforeEach(async ({ page }) => {
           switch (command) {
             case 'start_build': {
               if (args.workspace !== (project ?? id)) throw new Error('Wrong workspace')
-              const { main, trust, revisions } = args
-              const buildId = host.jobs.push({ main, trust, revisions })
+              const { main, engine, trust, revisions } = args
+              const buildId = host.jobs.push({ main, engine, trust, revisions })
               const progress = args.progress as { onmessage: (event: unknown) => void }
               progress.onmessage({ buildId, phase: 'compiling' })
               if (buildId === 1) host.lateProgress = () => progress.onmessage({ buildId, phase: 'checking' })
@@ -101,7 +101,7 @@ test.beforeEach(async ({ page }) => {
               ] : []
               const unresolvedCitation = status === 'success' ? host.unresolvedCitation ?? null : null
               const rejectedIndexEntries = status === 'success' ? host.rejectedIndexEntries ?? 0 : 0
-              return { status, message, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries, log: '<em>Untrusted log</em>' }
+              return { status, engine, distribution: 'MiKTeX', message, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries, log: '<em>Untrusted log</em>' }
             }
             case 'navigate': {
               const request = args.request as Navigation
@@ -336,6 +336,7 @@ test.describe('compact layout', () => {
         expect(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       }
       await expect(button(page, 'Save')).toBeInViewport()
+      await expect(page.getByLabel('LaTeX engine', { exact: true })).toBeInViewport()
       await expect(status(page)).toBeInViewport()
     }
   })
@@ -504,7 +505,7 @@ test('compile requires trust, saves the project, and tracks edits during a build
   await expect(source(page)).toBeFocused()
   await expect(status(page)).toHaveText('Saved')
   expect(await page.evaluate(() => window.host.jobs)).toEqual([
-    { main: 0, revisions: [[2, 1], [3, 1]], trust: true },
+    { main: 0, engine: 'pdflatex', revisions: [[2, 1], [3, 1]], trust: true },
   ])
   expect(await page.evaluate(() => window.host.files[1].text)).toMatch(/^Chapter\\section/)
   await page.keyboard.insertText('New edit')
@@ -895,4 +896,53 @@ test('SyncTeX reveals a hidden preview and restores the source on narrow screens
   await page.keyboard.press('Control+j')
   await expect(source(page)).toBeFocused()
   await expect(page.locator('footer')).toContainText('Ln 2, Col 1')
+})
+
+const engineSelect = (page: Page) => page.getByLabel('LaTeX engine', { exact: true })
+
+test('engine selection defaults to pdfLaTeX, preserves trust, tracks changes, and resets per workspace', async ({ page }) => {
+  await openProject(page)
+  await expect(engineSelect(page)).toHaveValue('pdflatex')
+  await engineSelect(page).selectOption('xelatex')
+  await expect(engineSelect(page)).toHaveValue('xelatex')
+  await page.keyboard.press('Control+Enter')
+  await expect(page.getByRole('dialog')).toContainText('XeLaTeX')
+  await button(page, 'Trust and compile').click()
+  await expect(engineSelect(page)).toBeDisabled()
+  await expect(output(page)).toContainText('Compiling main.tex with XeLaTeX')
+  await page.evaluate(() => window.host.finishBuild!('success'))
+  await expect(engineSelect(page)).toBeEnabled()
+  await expect(output(page).getByRole('status')).toHaveText('PDF ready')
+  await expect(preview(page)).toContainText('Revision 1 page 1')
+
+  // Changing engine notes the change without discarding the paired PDF or trust.
+  await engineSelect(page).selectOption('lualatex')
+  await expect(output(page).getByRole('status')).toHaveText('PDF ready · Engine changed since build')
+  await button(page, 'Show in PDF').click()
+  await expect(preview(page)).toBeFocused()
+  await engineSelect(page).selectOption('xelatex')
+  await expect(output(page).getByRole('status')).toHaveText('PDF ready')
+
+  // Switching to LuaLaTeX and failing keeps the previous XeLaTeX PDF readable without re-prompting for trust.
+  await engineSelect(page).selectOption('lualatex')
+  await compile(page, 'failed')
+  await expect(page.getByText('Previous PDF', { exact: true })).toBeVisible()
+  await expect(preview(page)).toContainText('Revision 1 page 1')
+  await compile(page, 'success')
+  await expect(preview(page)).toContainText('Revision 3 page 1')
+  await expect(output(page).getByRole('status')).toHaveText('PDF ready')
+
+  expect(await page.evaluate(() => window.host.jobs.map(job => ({ engine: job.engine, trust: job.trust })))).toEqual([
+    { engine: 'xelatex', trust: true },
+    { engine: 'lualatex', trust: false },
+    { engine: 'lualatex', trust: false },
+  ])
+
+  // Closing the project and opening a standalone document resets the default to pdfLaTeX.
+  await button(page, 'Close project').click()
+  await open(page)
+  await expect(engineSelect(page)).toHaveValue('pdflatex')
+  await engineSelect(page).selectOption('lualatex')
+  await compile(page, 'success', true)
+  expect(await page.evaluate(() => window.host.jobs.at(-1))).toMatchObject({ main: null, engine: 'lualatex', trust: true })
 })

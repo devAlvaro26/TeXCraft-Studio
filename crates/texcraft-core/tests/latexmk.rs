@@ -4,44 +4,51 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use texcraft_core::{Distribution, Engine, file_diagnostics, latexmk_options};
+use texcraft_core::{Distribution, Engine, file_diagnostics, latexmk_env, latexmk_options};
 
-fn compile(sample: &str, main: &str, parts: &[&str], expect_success: bool) -> (PathBuf, String) {
+fn selected_engine() -> Engine {
     let program = std::env::var("TEXCRAFT_TEST_ENGINE").unwrap_or_else(|_| "pdflatex".into());
-    let (engine, format_engine) = match program.as_str() {
-        "pdflatex" => (Engine::PdfLaTeX, "pdftex"),
-        "xelatex" => (Engine::XeLaTeX, "xetex"),
-        "lualatex" => (Engine::LuaLaTeX, "luahbtex"),
-        _ => panic!("TEXCRAFT_TEST_ENGINE must be pdflatex, xelatex or lualatex"),
-    };
-    let version = Command::new(&program)
+    Engine::from_program(&program)
+        .unwrap_or_else(|| panic!("TEXCRAFT_TEST_ENGINE must be pdflatex, xelatex or lualatex"))
+}
+
+fn detect_distribution(engine: Engine) -> Distribution {
+    let program = engine.program();
+    let version = Command::new(program)
         .arg("--version")
         .output()
         .unwrap_or_else(|err| panic!("Cannot start {program}: {err}"));
     assert!(version.status.success(), "{program} --version failed");
     let version = String::from_utf8_lossy(&version.stdout);
-    let distribution = if version.contains("MiKTeX") {
-        // MiKTeX's separate first-use format builder may enable its own installer.
-        // Query without --must-exist and stop before triggering that builder.
-        let format = Command::new("kpsewhich")
-            .arg(format!("--engine={format_engine}"))
-            .arg(format!("{program}.fmt"))
-            .output()
-            .expect("kpsewhich must be on PATH");
-        assert!(
-            format.status.success() && !format.stdout.is_empty(),
-            "Prepare {program}.fmt in MiKTeX before running this test"
-        );
-        Distribution::MiKTeX
-    } else if version.contains("TeX Live") {
-        Distribution::TeXLive
-    } else {
-        panic!("Unrecognized TeX distribution: {version}");
-    };
+    let distribution = Distribution::detect(&version)
+        .unwrap_or_else(|| panic!("Unrecognized TeX distribution: {version}"));
+    // MiKTeX's separate first-use format builder may enable its own installer.
+    // Query without --must-exist and stop before triggering that builder.
+    let format = Command::new("kpsewhich")
+        .arg(format!("--engine={}", engine.format_engine()))
+        .arg(engine.format_file())
+        .output()
+        .expect("kpsewhich must be on PATH");
+    assert!(
+        format.status.success() && !format.stdout.is_empty(),
+        "Prepare {} in {} before running this test",
+        engine.format_file(),
+        distribution.label()
+    );
+    distribution
+}
+
+fn run_in_work_dir(
+    engine: Engine,
+    label: &str,
+    files: &[(&str, Vec<u8>)],
+    expect_success: bool,
+) -> (PathBuf, String) {
+    let distribution = detect_distribution(engine);
+    let program = engine.program();
 
     // A clean directory per test prevents an old PDF or .aux from masking a failure.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let source = root.join("tests/fixtures").join(sample);
     let output = root.join("../../target/texcraft-tests");
     fs::create_dir_all(&output).unwrap();
     let stamp = SystemTime::now()
@@ -49,22 +56,25 @@ fn compile(sample: &str, main: &str, parts: &[&str], expect_success: bool) -> (P
         .unwrap()
         .as_nanos();
     let work = output.join(format!(
-        "project with spaces and a long directory name {program} {sample} {stamp}"
+        "project with spaces and a long directory name {program} {label} {stamp}"
     ));
     fs::create_dir(&work).unwrap();
-    fs::copy(source.join(main), work.join("main.tex")).unwrap();
-    for part in parts {
-        fs::create_dir_all(work.join(part).parent().unwrap()).unwrap();
-        fs::copy(source.join(part), work.join(part)).unwrap();
+    for (relative, contents) in files {
+        let dest = work.join(relative);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, contents).unwrap();
     }
 
-    let result = Command::new("latexmk")
+    let mut command = Command::new("latexmk");
+    command
         .current_dir(&work)
         .args(latexmk_options(distribution, engine))
         .arg("main.tex")
-        .stdin(Stdio::null())
-        .output()
-        .expect("latexmk must be on PATH");
+        .stdin(Stdio::null());
+    for (key, value) in latexmk_env(distribution) {
+        command.env(key, value);
+    }
+    let result = command.output().expect("latexmk must be on PATH");
     let stdout = String::from_utf8_lossy(&result.stdout);
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert_eq!(
@@ -75,6 +85,16 @@ fn compile(sample: &str, main: &str, parts: &[&str], expect_success: bool) -> (P
     let log = fs::read(work.join("main.log"))
         .unwrap_or_else(|e| panic!("No TeX log: {e}\n{stdout}\n{stderr}"));
     (work, String::from_utf8_lossy(&log).into_owned())
+}
+
+fn compile(sample: &str, main: &str, parts: &[&str], expect_success: bool) -> (PathBuf, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("tests/fixtures").join(sample);
+    let mut files = vec![("main.tex", fs::read(source.join(main)).unwrap())];
+    for &part in parts {
+        files.push((part, fs::read(source.join(part)).unwrap()));
+    }
+    run_in_work_dir(selected_engine(), sample, &files, expect_success)
 }
 
 #[test]
@@ -203,4 +223,116 @@ fn illustrated_chapter_resolves_figure_and_index_pages() {
         )),
         "{list}"
     );
+}
+
+fn pdf_fonts(work: &Path) -> String {
+    let fonts = Command::new("pdffonts")
+        .current_dir(work)
+        .arg("main.pdf")
+        .output()
+        .expect("Install pdffonts to verify embedded PDF fonts");
+    assert!(fonts.status.success(), "{fonts:?}");
+    String::from_utf8_lossy(&fonts.stdout).into_owned()
+}
+
+#[test]
+#[ignore = "requires latexmk, lmodern or fontspec, pdftotext and pdffonts"]
+fn engine_specific_fonts_embed_expected_typefaces_and_synctex() {
+    let engine = selected_engine();
+    let main = match engine {
+        Engine::PdfLaTeX => "pdflatex.tex",
+        Engine::XeLaTeX | Engine::LuaLaTeX => "unicode.tex",
+    };
+    let (work, _log) = compile("fonts", main, &["sections/specimen.tex"], true);
+    assert!(work.join("main.synctex.gz").metadata().unwrap().len() > 0);
+
+    let text = pdf_text(&work);
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(normalized.contains("Typeface specimen"), "{text}");
+    assert!(
+        normalized.contains("Résumé:")
+            && normalized.contains("Sans-serif caption")
+            && normalized.contains("mono_code"),
+        "{text}"
+    );
+
+    let fonts = pdf_fonts(&work);
+    for family in ["LMRoman10-Regular", "LMSans10-Regular", "LMMono10-Regular"] {
+        assert!(fonts.contains(family), "{fonts}");
+    }
+    match engine {
+        Engine::PdfLaTeX => assert!(fonts.contains("Type 1"), "{fonts}"),
+        Engine::XeLaTeX | Engine::LuaLaTeX => {
+            assert!(fonts.contains("CID Type 0C"), "{fonts}");
+            assert!(fonts.contains("LMRoman10-Bold"), "{fonts}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires latexmk, Perl and a local TeX distribution"]
+fn missing_package_and_font_fail_without_installing_dependencies() {
+    let engine = selected_engine();
+
+    let (pkg_work, pkg_log) = run_in_work_dir(
+        engine,
+        "missing-package",
+        &[(
+            "main.tex",
+            b"\\documentclass{article}\n\\usepackage{texcraftmissingpkg}\n\\begin{document}\nMissing.\n\\end{document}\n"
+                .to_vec(),
+        )],
+        false,
+    );
+    let expected_pkg = pkg_work.join("main.tex").canonicalize().unwrap();
+    assert!(
+        file_diagnostics(&pkg_log).iter().any(|diag| {
+            pkg_work
+                .join(&diag.file)
+                .canonicalize()
+                .is_ok_and(|path| path == expected_pkg)
+                && diag.message.contains("texcraftmissingpkg.sty")
+        }),
+        "{pkg_log}"
+    );
+
+    let (font_source, expected_error): (&[u8], &str) = match engine {
+        Engine::PdfLaTeX => (
+            b"\\documentclass{article}\n\\font\\missing=texcraftmissingfont at 10pt\n\\begin{document}\n\\missing Hi\n\\end{document}\n",
+            "Metric (TFM) file not found",
+        ),
+        Engine::XeLaTeX | Engine::LuaLaTeX => (
+            b"\\documentclass{article}\n\\usepackage{fontspec}\n\\setmainfont{TeXCraftMissingFont}\n\\begin{document}\nHi\n\\end{document}\n",
+            "TeXCraftMissingFont",
+        ),
+    };
+    let (font_work, font_log) = run_in_work_dir(
+        engine,
+        "missing-font",
+        &[("main.tex", font_source.to_vec())],
+        false,
+    );
+    let expected_font = font_work.join("main.tex").canonicalize().unwrap();
+    assert!(
+        file_diagnostics(&font_log).iter().any(|diag| {
+            font_work
+                .join(&diag.file)
+                .canonicalize()
+                .is_ok_and(|path| path == expected_font)
+                && diag.message.contains(expected_error)
+        }),
+        "{font_log}"
+    );
+
+    if engine == Engine::PdfLaTeX {
+        let (_work, incompat_log) =
+            compile("fonts", "unicode.tex", &["sections/specimen.tex"], false);
+        assert!(
+            file_diagnostics(&incompat_log).iter().any(|diag| {
+                diag.message
+                    .contains("fontspec package requires either XeTeX or LuaTeX")
+            }),
+            "{incompat_log}"
+        );
+    }
 }

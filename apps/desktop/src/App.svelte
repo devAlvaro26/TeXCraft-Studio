@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { AlertTriangle, ArrowRight, BookOpen, FileText, Folder, FolderOpen, Keyboard, Moon, Play, Save, ShieldCheck, Square, Sun, X } from '@lucide/svelte'
   import Editor from './lib/Editor.svelte'
-  import { desktop, asFailure, type Diagnostic, type Failure, type LabelAction, type Navigation, type PdfPoint, type Project } from './lib/desktop'
+  import { desktop, asFailure, ENGINES, engineLabel, type Diagnostic, type Failure, type LabelAction, type Navigation, type PdfPoint, type Project } from './lib/desktop'
   import { DocumentTab } from './lib/tab.svelte'
   import { Build } from './lib/build.svelte'
   import BuildPanel from './lib/BuildPanel.svelte'
@@ -422,6 +422,13 @@
       </button>
       <button class="button quiet" disabled={!active?.dirty || saving || switching} aria-label="Save" title="Save (Ctrl+S)"
         onclick={() => { if (active) { active.focus(); void save([active]) } }}><Save size={16} /><span>Save</span></button>
+      <label class="sr-only" for="build-engine">LaTeX engine</label>
+      <select id="build-engine" class="engine-select" title="LaTeX engine"
+        disabled={saving || switching || build.busy} bind:value={build.engine}>
+        {#each ENGINES as option}
+          <option value={option.id}>{option.label}</option>
+        {/each}
+      </select>
       {#if build.busy}
         <button class="button danger compile" disabled={build.phase === 'canceling'} aria-label="Cancel build"
           title="Cancel build" onclick={() => { active?.focus(); void build.stop() }}><Square size={14} />Cancel</button>
@@ -500,7 +507,7 @@
   <dialog bind:this={trustDialog} aria-labelledby="trust-title" aria-describedby="trust-message">
     <div class="dialog-icon"><ShieldCheck size={21}/></div>
     <h1 id="trust-title">Trust and compile this {project ? 'project' : 'document'}?</h1>
-    <p id="trust-message">TeXCraft Studio will save modified files and run local LaTeX tools on <strong>{target}</strong>.
+    <p id="trust-message">TeXCraft Studio will save modified files and run local LaTeX tools ({engineLabel(build.engine)}) on <strong>{target}</strong>.
       These tools can read and write files on your computer. Only continue if you trust the source and its included files.</p>
     <p>This choice lasts until you close or replace the {project ? 'project' : 'document'}.</p>
     <div class="actions">

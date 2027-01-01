@@ -7,8 +7,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use process_wrap::std::{CommandWrap, KillOnDrop};
+use texcraft_core::{Distribution, Engine};
 
 use super::{BuildError, read_tail};
+
+pub(super) struct CheckedTools {
+    pub latexmk: PathBuf,
+    pub distribution: Distribution,
+}
+
+pub(super) struct DiscoveredTools {
+    pub engine: PathBuf,
+    pub kpsewhich: PathBuf,
+    pub latexmk: PathBuf,
+    pub perl: Option<PathBuf>,
+    pub search: OsString,
+}
 
 pub(super) struct Supervisor<'a> {
     pub canceled: &'a AtomicBool,
@@ -63,7 +77,7 @@ impl Supervisor<'_> {
         tool: &Path,
         args: &[&str],
         name: &str,
-        hint: &'static str,
+        hint: &dyn Fn() -> String,
     ) -> Result<String, BuildError> {
         let log = self.directory.join(name);
         let mut cmd = Command::new(tool);
@@ -71,49 +85,166 @@ impl Supervisor<'_> {
         match self.run(cmd, self.directory, &log) {
             Ok(status) if status.success() => read_tail(&log).map_err(Into::into),
             Err(BuildError::Canceled) => Err(BuildError::Canceled),
-            _ => Err(BuildError::Setup(hint)),
+            _ => Err(BuildError::Setup(hint())),
         }
     }
 
-    pub fn check_tools(&mut self, root: &Path) -> Result<PathBuf, BuildError> {
-        let dirs = search_dirs(&self.search, root);
-        let find = |name| find_tool(&dirs, root, name);
-        const ENGINE: &str = "Install MiKTeX with pdfLaTeX, add its bin directory to PATH, and restart TeXCraft Studio.";
-        const PERL: &str = "Perl is unavailable. Install Perl, add its bin directory to PATH, and restart TeXCraft Studio.";
-        const LATEXMK: &str = "Install latexmk in MiKTeX Console and check that latexmk -norc -v works. Restart TeXCraft Studio after changing PATH.";
-        const FORMAT: &str = "Prepare pdflatex.fmt in MiKTeX Console and check kpsewhich --engine=pdftex pdflatex.fmt before retrying.";
-        let engine = find("pdflatex").ok_or(BuildError::Setup(ENGINE))?;
-        let locator = find("kpsewhich").ok_or(BuildError::Setup(FORMAT))?;
-        let latexmk = find("latexmk").ok_or(BuildError::Setup(LATEXMK))?;
-        let perl = find("perl")
-            .or_else(|| bundled_perl(&dirs, root))
-            .ok_or(BuildError::Setup(PERL))?;
-        // Append an optional Git for Windows Perl directory only for these child processes.
-        self.search = std::env::join_paths(dirs.iter().map(PathBuf::as_path).chain(perl.parent()))
-            .map_err(|_| {
-                BuildError::Setup("Check the directories in PATH and restart TeXCraft Studio.")
-            })?;
-        let version = self.probe(&engine, &["--version"], "engine.txt", ENGINE)?;
-        if !version.contains("MiKTeX") {
-            return Err(BuildError::Setup(
-                "This build profile requires MiKTeX. Put MiKTeX first on PATH and restart TeXCraft Studio.",
-            ));
+    pub fn check_tools(&mut self, root: &Path, engine: Engine) -> Result<CheckedTools, BuildError> {
+        let tools = discover_tools(&self.search, root, engine)?;
+        self.search = tools.search.clone();
+        verify_profile(&tools, engine, |tool, args, name, hint| {
+            self.probe(tool, args, name, hint)
+        })
+    }
+}
+
+pub(super) fn discover_tools(
+    search: &OsStr,
+    root: &Path,
+    engine: Engine,
+) -> Result<DiscoveredTools, BuildError> {
+    let dirs = search_dirs(search, root);
+    let engine_bin = find_tool(&dirs, root, engine.program())
+        .ok_or_else(|| BuildError::Setup(missing_engine_hint(engine)))?;
+
+    // Prefer the selected engine's directory for companion tools and child processes so
+    // mixed MiKTeX/TeX Live PATH entries do not mix kpsewhich, latexmk, or drivers.
+    let mut preferred = Vec::with_capacity(dirs.len() + 1);
+    if let Some(dir) = engine_bin.parent() {
+        preferred.push(dir.to_path_buf());
+    }
+    for dir in dirs {
+        if !preferred.iter().any(|existing| existing == &dir) {
+            preferred.push(dir);
         }
-        self.probe(&perl, &["-v"], "perl.txt", PERL)?;
-        let format = self.probe(
-            &locator,
-            &["--engine=pdftex", "pdflatex.fmt"],
-            "format.txt",
-            FORMAT,
-        )?;
-        if !format
-            .lines()
-            .any(|line| line.trim().ends_with("pdflatex.fmt"))
-        {
-            return Err(BuildError::Setup(FORMAT));
+    }
+
+    let kpsewhich = find_tool(&preferred, root, "kpsewhich")
+        .ok_or_else(|| BuildError::Setup(missing_kpsewhich_hint(engine)))?;
+    let latexmk = find_tool(&preferred, root, "latexmk")
+        .ok_or_else(|| BuildError::Setup(missing_latexmk_hint(None)))?;
+    let perl = find_tool(&preferred, root, "perl").or_else(|| bundled_perl(&preferred, root));
+
+    // Append an optional Git for Windows Perl directory only for these child processes.
+    let mut child_dirs = preferred;
+    if let Some(perl_dir) = perl.as_deref().and_then(Path::parent)
+        && !child_dirs.iter().any(|dir| dir == perl_dir)
+    {
+        child_dirs.push(perl_dir.to_path_buf());
+    }
+    let search = std::env::join_paths(&child_dirs).map_err(|_| {
+        BuildError::Setup("Check the directories in PATH and restart TeXCraft Studio.".into())
+    })?;
+
+    Ok(DiscoveredTools {
+        engine: engine_bin,
+        kpsewhich,
+        latexmk,
+        perl,
+        search,
+    })
+}
+
+pub(super) fn verify_profile(
+    tools: &DiscoveredTools,
+    engine: Engine,
+    mut probe: impl FnMut(&Path, &[&str], &str, &dyn Fn() -> String) -> Result<String, BuildError>,
+) -> Result<CheckedTools, BuildError> {
+    let engine_hint = || missing_engine_hint(engine);
+    let version = probe(&tools.engine, &["--version"], "engine.txt", &engine_hint)?;
+    let distribution = Distribution::detect(&version).ok_or_else(|| {
+        BuildError::Setup(format!(
+            "Unsupported TeX distribution for {}. Put MiKTeX or TeX Live first on PATH and restart TeXCraft Studio.",
+            engine.label()
+        ))
+    })?;
+
+    // MiKTeX's latexmk wrapper requires an external Perl on PATH (or bundled with Git).
+    // TeX Live on Windows bundles its own Perl inside tlpkg/tlperl, verified by latexmk -norc -v.
+    if distribution == Distribution::MiKTeX {
+        let perl = tools
+            .perl
+            .as_deref()
+            .ok_or_else(|| BuildError::Setup(missing_perl_hint()))?;
+        probe(perl, &["-v"], "perl.txt", &missing_perl_hint)?;
+    }
+
+    let format_engine = format!("--engine={}", engine.format_engine());
+    let format_hint = || missing_format_hint(distribution, engine);
+    let format = probe(
+        &tools.kpsewhich,
+        &[&format_engine, engine.format_file()],
+        "format.txt",
+        &format_hint,
+    )?;
+    if !format
+        .lines()
+        .any(|line| line.trim().ends_with(engine.format_file()))
+    {
+        return Err(BuildError::Setup(format_hint()));
+    }
+
+    let latexmk_hint = || missing_latexmk_hint(Some(distribution));
+    probe(
+        &tools.latexmk,
+        &["-norc", "-v"],
+        "latexmk.txt",
+        &latexmk_hint,
+    )?;
+
+    Ok(CheckedTools {
+        latexmk: tools.latexmk.clone(),
+        distribution,
+    })
+}
+
+fn missing_engine_hint(engine: Engine) -> String {
+    format!(
+        "Install MiKTeX or TeX Live with {}, add its bin directory to PATH, and restart TeXCraft Studio.",
+        engine.label()
+    )
+}
+
+fn missing_kpsewhich_hint(engine: Engine) -> String {
+    format!(
+        "Install MiKTeX or TeX Live so kpsewhich and {} are available on PATH, then restart TeXCraft Studio.",
+        engine.format_file()
+    )
+}
+
+fn missing_perl_hint() -> String {
+    "Perl is unavailable. Install Perl, add its bin directory to PATH, and restart TeXCraft Studio."
+        .into()
+}
+
+fn missing_format_hint(distribution: Distribution, engine: Engine) -> String {
+    let setup = match distribution {
+        Distribution::MiKTeX => "MiKTeX Console",
+        Distribution::TeXLive => "TeX Live",
+    };
+    format!(
+        "Prepare {} in {} and check kpsewhich --engine={} {} before retrying.",
+        engine.format_file(),
+        setup,
+        engine.format_engine(),
+        engine.format_file()
+    )
+}
+
+fn missing_latexmk_hint(distribution: Option<Distribution>) -> String {
+    match distribution {
+        Some(Distribution::MiKTeX) => {
+            "Install latexmk in MiKTeX Console and check that latexmk -norc -v works. Restart TeXCraft Studio after changing PATH."
+                .into()
         }
-        self.probe(&latexmk, &["-norc", "-v"], "latexmk.txt", LATEXMK)?;
-        Ok(latexmk)
+        Some(Distribution::TeXLive) => {
+            "Install latexmk and Perl for TeX Live and check that latexmk -norc -v works. Restart TeXCraft Studio after changing PATH."
+                .into()
+        }
+        None => {
+            "Install latexmk in MiKTeX Console or TeX Live and check that latexmk -norc -v works. Restart TeXCraft Studio after changing PATH."
+                .into()
+        }
     }
 }
 

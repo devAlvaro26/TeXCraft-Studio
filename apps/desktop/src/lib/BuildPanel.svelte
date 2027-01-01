@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleStop, Download, Terminal } from '@lucide/svelte'
-  import type { Diagnostic, Project } from './desktop'
+  import { engineLabel, type Diagnostic, type Project } from './desktop'
   import type { Build } from './build.svelte'
 
   let { build, target, project, jump, exportPdf, retry }: {
@@ -20,11 +20,13 @@
   const citation = $derived(completed?.unresolvedCitation)
   const rejected = $derived(completed?.rejectedIndexEntries ?? 0)
   const warning = $derived(!!citation || rejected > 0)
+  const engineChanged = $derived(report?.status === 'success' && report.engine !== build.engine)
   const summary = $derived([
     report?.message,
     citation && `Unresolved citation “${citation}”`,
     rejected > 0 && `MakeIndex rejected ${rejected} ${rejected === 1 ? 'entry' : 'entries'}`,
     report?.status === 'success' && build.stale && 'Source changed since build',
+    engineChanged && 'Engine changed since build',
   ].filter(Boolean).join(' · '))
 
   function describe(error: Diagnostic) {
@@ -32,10 +34,13 @@
     return (file ?? error.file) + ' · line ' + error.line + ' · ' + error.message
   }
 
-  const labels = {
-    idle: '', saving: 'Saving changes…', checking: 'Checking MiKTeX, Perl, and latexmk…',
-    compiling: 'Compiling', canceling: 'Canceling build…',
-  }
+  const labels = $derived({
+    idle: '',
+    saving: 'Saving changes…',
+    checking: `Checking ${engineLabel(build.engine)}, latexmk, and TeX tools…`,
+    compiling: `Compiling ${target} with ${engineLabel(build.engine)}…`,
+    canceling: 'Canceling build…',
+  })
 </script>
 
 {#if build.busy || report}
@@ -47,7 +52,7 @@
           : labels[build.phase]}</span>
         {#if build.busy}
           <progress aria-label="Build in progress"></progress>
-          <span>{labels[build.phase]}{build.phase === 'compiling' ? ' ' + target + '…' : ''}</span>
+          <span>{labels[build.phase]}</span>
         {:else if report}
           {#if problem || warning}<AlertTriangle size={16} aria-hidden="true" />
           {:else if report.status === 'canceled'}<CircleStop size={16} />

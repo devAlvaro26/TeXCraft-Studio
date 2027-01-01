@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
-use texcraft_core::LineEnding;
+use texcraft_core::{Engine, LineEnding};
 use texcraft_io::{DocumentFile, FileError};
 
 use crate::build::{Attempt, Builds, Job, Report};
@@ -248,6 +248,7 @@ impl Session {
         &mut self,
         workspace: u32,
         main: Option<u32>,
+        engine: Engine,
         revisions: &[(u32, u64)],
         trust: bool,
     ) -> Result<Job, Failure> {
@@ -294,7 +295,7 @@ impl Session {
         };
         let id = self.allocate()?;
         self.cancel_navigation();
-        self.builds.begin(id, root, path, trust)
+        self.builds.begin(id, root, path, engine, trust)
     }
 }
 

@@ -35,7 +35,7 @@ impl Output {
         let (tool, search) = process::local_tool("synctex", &self.root).ok_or_else(|| {
             Failure::new(
                 "synctex",
-                "Install SyncTeX with MiKTeX and add it to PATH to navigate the PDF.",
+                "Install SyncTeX with MiKTeX or TeX Live and add it to PATH to navigate the PDF.",
             )
         })?;
         let mut command = Command::new(tool);

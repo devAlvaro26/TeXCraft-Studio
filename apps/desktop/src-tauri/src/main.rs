@@ -155,12 +155,13 @@ async fn start_build(
     state: State<'_, Workspace>,
     workspace: u32,
     main: Option<u32>,
+    engine: build::BuildEngine,
     revisions: Vec<(u32, u64)>,
     trust: bool,
     progress: tauri::ipc::Channel<build::Progress>,
 ) -> Result<build::Report, Failure> {
     let job = run_io(&state, move |session| {
-        session.start_build(workspace, main, &revisions, trust)
+        session.start_build(workspace, main, engine.into(), &revisions, trust)
     })
     .await?;
     let shared = Arc::clone(&state);
