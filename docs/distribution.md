@@ -1,6 +1,6 @@
 # Distribute TeXCraft Studio on Windows
 
-TeXCraft Studio ships as a [Tauri NSIS installer](https://v2.tauri.app/distribute/windows-installer/) for Windows x64. Setup installs the app for the current Windows account. It downloads WebView2 if the runtime is missing. Users can edit offline after installation. To compile documents, they also need [MiKTeX, pdfLaTeX, latexmk, and Perl](latex.md).
+TeXCraft Studio ships as a [Tauri NSIS installer](https://v2.tauri.app/distribute/windows-installer/) for Windows x64. Setup installs the app for the current Windows account. It downloads WebView2 if the runtime is missing. Users can edit offline after installation. Compilation requires a [separate local toolchain](latex.md#desktop-setup) with MiKTeX or TeX Live, the selected engine, latexmk, and a working Perl interpreter.
 
 ## Build locally
 
@@ -29,7 +29,7 @@ A result of `True` means the file matches the checksum. The installer is **unsig
 
 ## Publish from a Git tag
 
-Commit the workflow, build script, and desktop configuration together. Push that commit to GitHub with Actions enabled. Tag the exact commit you want to distribute. For example, from the repository root on `main`, use a new version number.
+A tag push triggers publication when GitHub Actions is enabled. Only tag a commit approved for distribution. For example, from the repository root on `main`, use a new version number.
 
 ```sh
 git push origin main
@@ -41,7 +41,7 @@ Follow **Actions → Release Windows installer**. After both jobs succeed, open 
 
 - Every new tag triggers the [release workflow](../.github/workflows/release.yml), including names such as `preview/winter`. Branch pushes and tag deletions do not publish anything. Push one tag at a time. [GitHub skips tag push events for more than three tags in one push](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push).
 - Tags such as `v0.2.0` and `0.2.0` set the Windows application and installer version for that build. Use three decimal components from 0 through 65535 without leading zeros. Other tags, including `v0.2.0-beta.1` and `v1.0.0-alpha`, keep the version in [tauri.conf.json](../apps/desktop/src-tauri/tauri.conf.json). The release always uses the original tag, and tags containing a hyphen are published as GitHub pre-releases. Choose a new numeric version for each upgrade.
-- The Windows job runs Rustfmt, Clippy, workspace tests, Chrome tests, and the installer build. It installs the package silently on the disposable runner and verifies that the installed executable matches the release build (allowing Tauri's NSIS bundle-type marker patch). The separate publishing job verifies the checksum and [creates a release with generated notes](https://cli.github.com/manual/gh_release_create).
+- The Windows job runs Rustfmt, Clippy, workspace tests, Chrome tests, the installer build, and the [binary verifier tests](../apps/desktop/scripts/verify-installed-binary.test.mjs). It installs the package silently on the disposable runner and verifies that the installed executable matches the release build (allowing Tauri's NSIS bundle-type marker patch). The separate publishing job verifies the checksum and [creates a release with generated notes](https://cli.github.com/manual/gh_release_create).
 - Only the publishing job has `contents: write`. It uses GitHub's [built-in token](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token). Keep tag creation restricted to trusted maintainers. If publishing fails with a permission error, check repository and organization Actions policies.
 
 A failed build stops publication. Retry a transient failure from **Actions**. If the code needs a fix or a release already exists, use a fresh tag. The workflow never replaces a published installer.
@@ -54,25 +54,29 @@ A failed build stops publication. Retry a transient failure from **Actions**. If
 
 ## License review
 
-TeXCraft Studio is licensed under the **GNU General Public License, version 3** (`GPL-3.0-only`, see [LICENSE](../LICENSE)). The **About TeXCraft Studio** dialog in the toolbar displays the version, GPL-3.0 notice, absence-of-warranty disclaimer, and a summary of bundled open-source components.
+TeXCraft Studio is licensed under the **GNU General Public License, version 3** (`GPL-3.0-only`, see [LICENSE](../LICENSE)). The **About TeXCraft Studio** dialog in the toolbar reads the running package version from Rust, including numeric tag overrides. It displays the GPL-3.0 notice, warranty disclaimer, and a summary of bundled open-source components.
 
-Audited dependency inventory from locked manifests:
+The January 2, 2027 inventory uses the Windows target and the checked-in lockfiles. Counts describe dependency metadata, including transitive dependencies. They do not measure which code is present in the final executable.
 
-- **Rust workspace (`x86_64-pc-windows-msvc`, 246 crates in `Cargo.lock`)**: Zero unknown licenses. All crates use GPL-3.0-compatible licenses (`MIT`, `Apache-2.0`, `BSD-3-Clause`, `0BSD`, `Zlib`, `Unlicense`, `CC0-1.0`, `Unicode-3.0`, and five transitive `MPL-2.0` crates: `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`).
-- **Frontend runtime (`apps/desktop/package-lock.json`, 48 non-dev packages)**: `MIT` (43), `Apache-2.0` (3, including `pdfjs-dist`), `Apache-2.0 OR MIT` (1), and `ISC` (1, `@lucide/svelte`). Dev-only test/build packages additionally include `BSD-3-Clause` and `MPL-2.0` tools not bundled into the desktop executable.
-- **External local tools** (installed separately by the user): MiKTeX or TeX Live, `latexmk`, Perl, SyncTeX, and optional TexLab are never bundled into the installer.
+| Source | Inventory |
+| --- | --- |
+| Cargo metadata for `x86_64-pc-windows-msvc` | 249 packages comprising three workspace packages and 246 external packages. All specify a license. The five packages declaring `MPL-2.0` are `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`. |
+| npm lockfile, excluding the root and development-only entries | 48 packages comprising 43 MIT, three Apache-2.0, one Apache-2.0 OR MIT, and one ISC entry. |
+| Installed separately | MiKTeX or TeX Live, latexmk, Perl, SyncTeX, and optional TexLab. The installer does not bundle these tools. |
 
-Reproduce both offline license checks from the repository root:
+To reproduce the inventory from the repository root with locally cached dependencies, run the following in PowerShell.
 
 ```powershell
-cargo metadata --filter-platform x86_64-pc-windows-msvc --format-version 1 --locked --offline
+$metadata = cargo metadata --filter-platform x86_64-pc-windows-msvc --format-version 1 --locked --offline | ConvertFrom-Json
+$metadata.packages | Where-Object { $_.source } | Group-Object license | Select-Object Count, Name
+node -e "const entries = Object.entries(require('./apps/desktop/package-lock.json').packages).filter(([name,p]) => name && !p.dev); for (const [license,group] of Object.entries(Object.groupBy(entries, ([name,p]) => p.license))) console.log(license, group.length)"
 ```
 
 ## Before broad distribution
 
 ### Clean Windows desktop checklist
 
-Test the downloaded installer on a clean Windows x64 desktop (without an existing TeX installation first):
+The [verification record](roadmap.md#verification-record) covers local packaging and WebView2 checks. For the full installation lifecycle, use a clean Windows x64 desktop without TeX installed.
 
 1. Run `TeXCraft-Studio_<version>_x64-setup.exe` after verifying its `.sha256` checksum and confirm per-user installation succeeds.
 2. Launch TeXCraft Studio offline, open a disposable `.tex` file, edit, and save.
@@ -83,7 +87,7 @@ Test the downloaded installer on a clean Windows x64 desktop (without an existin
 
 ### Additional platform validation gate
 
-Windows x64 is currently the only announced desktop distribution. Before announcing Linux or macOS support, validate each target OS natively:
+Windows x64 is currently the only announced desktop distribution. Validation for Linux and macOS requires native checks on each target.
 
 - Build and run `cargo test --workspace --locked`, including Unix file permissions, symlink rejection (`crates/texcraft-io/tests/files.rs`), and Unix process-group cancellation (`process-wrap`).
 - Run the local TeX integration suite against native TeX Live across pdfLaTeX, XeLaTeX, and LuaLaTeX.

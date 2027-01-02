@@ -188,6 +188,8 @@ struct BuildCache {
     dependencies: BTreeMap<String, DependencyFingerprint>,
 }
 
+const MAX_DATABASE_BYTES: u64 = 8 * 1024 * 1024;
+
 impl BuildCache {
     fn new(
         root: PathBuf,
@@ -212,13 +214,9 @@ impl BuildCache {
     }
 
     fn prepare_incremental(&self, fdb_path: &Path) -> io::Result<()> {
-        let meta = fs::symlink_metadata(fdb_path)?;
-        if !meta.is_file() || is_link(&meta) {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "Missing dependency database.",
-            ));
-        }
+        let fdb = read_bounded_utf8(fdb_path, MAX_DATABASE_BYTES).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "Invalid dependency database.")
+        })?;
         let mut changed = Vec::new();
         for (dep, saved) in &self.dependencies {
             let current = diagnostic::source_path(&self.root, &self.main, Path::new(dep))
@@ -228,7 +226,6 @@ impl BuildCache {
             }
         }
         if !changed.is_empty() {
-            let fdb = fs::read_to_string(fdb_path)?;
             let updated = invalidate_fdb_dependencies(&fdb, &changed);
             fs::write(fdb_path, updated)?;
         }
@@ -251,7 +248,7 @@ impl BuildCache {
 fn fingerprint_file(path: &Path) -> Option<DependencyFingerprint> {
     const HASH_LIMIT: u64 = 64 * 1024 * 1024;
     let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || is_link(&meta) {
+    if !meta.is_file() || is_link(&meta) || path.canonicalize().ok()? != path {
         return None;
     }
     let len = meta.len();
@@ -261,7 +258,7 @@ fn fingerprint_file(path: &Path) -> Option<DependencyFingerprint> {
             modified: meta.modified().ok(),
         });
     }
-    let mut file = File::open(path).ok()?;
+    let mut file = File::open(path).ok()?.take(len + 1);
     let mut hasher = Sha256::new();
     let mut chunk = [0u8; 16 * 1024];
     loop {
@@ -270,6 +267,9 @@ fn fingerprint_file(path: &Path) -> Option<DependencyFingerprint> {
             break;
         }
         hasher.update(&chunk[..read]);
+    }
+    if file.limit() != 1 {
+        return None;
     }
     Some(DependencyFingerprint::Content {
         len,
@@ -648,7 +648,7 @@ impl Job {
             Ok(cache_pdf) => {
                 let mut cache = active_cache;
                 let fdb_path = cache_pdf.with_extension("fdb_latexmk");
-                let fdb = read_bounded_utf8(&fdb_path, 8 * 1024 * 1024);
+                let fdb = read_bounded_utf8(&fdb_path, MAX_DATABASE_BYTES);
                 let uses_makeindex = match &fdb {
                     Some(contents) => {
                         cache.refresh_dependencies(contents);
@@ -676,7 +676,7 @@ impl Job {
                 match publish_output(&cache_pdf) {
                     Ok((published_dir, published_pdf)) => Attempt {
                         directory: Some(published_dir),
-                        cache: Some(cache),
+                        cache: (fdb.is_some() && !cache.dependencies.is_empty()).then_some(cache),
                         distribution,
                         incremental,
                         passes,
@@ -768,7 +768,7 @@ fn collect_attempt_logs(logs_dir: &Path) -> String {
     .join("\n")
 }
 
-fn read_bounded_utf8(path: &Path, limit: u64) -> Option<String> {
+fn read_bounded_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let metadata = fs::symlink_metadata(path).ok()?;
     if !metadata.is_file() || is_link(&metadata) {
         return None;
@@ -779,11 +779,21 @@ fn read_bounded_utf8(path: &Path, limit: u64) -> Option<String> {
         .take(limit)
         .read_to_end(&mut bytes)
         .ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some(bytes)
+}
+
+fn read_bounded_utf8(path: &Path, limit: u64) -> Option<String> {
+    let bytes = read_bounded_bytes(path, limit + 1)?;
+    if bytes.len() as u64 > limit {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 fn count_rule_runs(console_path: &Path) -> u32 {
-    read_bounded_utf8(console_path, 8 * 1024 * 1024).map_or(0, |text| latexmk_rule_runs(&text))
+    read_bounded_bytes(console_path, 8 * 1024 * 1024).map_or(0, |bytes| {
+        latexmk_rule_runs(&String::from_utf8_lossy(&bytes))
+    })
 }
 
 /// Copy the validated PDF and its paired SyncTeX map into an immutable snapshot directory

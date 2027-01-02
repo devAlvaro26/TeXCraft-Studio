@@ -30,6 +30,8 @@ interface Host {
   savedDrafts: { id: number, revision: number, text: string }[]
   discardedRecovery: string[][]
   exportedRecovery: string[]
+  recoveryFailure?: string
+  closed?: number
 }
 
 declare global {
@@ -144,6 +146,8 @@ test.beforeEach(async ({ page }) => {
             case 'plugin:window|destroy':
               host.destroyed = true
               return
+            case 'app_version':
+              return '1.2.3'
             case 'open_project':
               if (host.cancelPicker) return null
               project = ++id
@@ -196,6 +200,7 @@ test.beforeEach(async ({ page }) => {
               return true
             }
             case 'restore_recovery': {
+              if (host.recoveryFailure) throw new Error(host.recoveryFailure)
               const ids = args.ids as string[]
               const items = host.recovery.filter(item => ids.includes(item.id))
               if (items[0]?.projectKey) {
@@ -240,6 +245,7 @@ test.beforeEach(async ({ page }) => {
               }
             }
             case 'close_document':
+              host.closed = Number(args.id)
               entries.delete(Number(args.id))
               return
             case 'save_document':
@@ -316,6 +322,7 @@ test('cancel close or cancel a replacement picker without losing the buffer', as
   await page.evaluate(() => window.host.closeWindow!())
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect.poll(() => page.evaluate(() => window.host.destroyed)).toBe(true)
+  expect(await page.evaluate(() => window.host.closed)).toBeDefined()
   expect(await page.evaluate(() => window.host.text)).toContain('Keep me')
 })
 
@@ -371,6 +378,7 @@ test('typing during a save keeps later changes dirty and guards a queued quit', 
   await expect(status(page)).toHaveText('Unsaved changes')
   expect(await page.evaluate(() => window.host.text)).not.toContain('Second')
   await expect(source(page)).toContainText('FirstSecond')
+  await expect.poll(() => page.evaluate(() => window.host.savedDrafts.at(-1)?.text)).toContain('FirstSecond')
 })
 
 test('outline, search, focus navigation, shortcuts, and theme', async ({ page }) => {
@@ -1029,6 +1037,7 @@ test('unsaved edits queue a debounced recovery backup and about dialog shows leg
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('GNU General Public License, version 3 (GPL-3.0)')
   await expect(dialog).toContainText('WITHOUT ANY WARRANTY')
+  await expect(dialog).toContainText('Version 1.2.3')
   await expect(dialog).toContainText('MPL-2.0')
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
@@ -1108,6 +1117,13 @@ test('startup crash recovery restores project edits without overwriting disk, ha
   expect(await page.evaluate(() => window.host.exportedRecovery)).toEqual(['c'.repeat(64)])
   await expect(dialog).not.toContainText('deleted.tex')
 
+  // Keep the failure visible inside the modal and offer an export for each draft.
+  await page.evaluate(() => { window.host.recoveryFailure = 'The original folder has moved.' })
+  await button(page, 'Restore').click()
+  await expect(dialog.getByRole('alert')).toContainText('original folder has moved')
+  await expect(button(page, 'Save copy of parts/data.tex')).toBeVisible()
+  await page.evaluate(() => { window.host.recoveryFailure = undefined })
+
   // Restoring opens both project tabs as unsaved edits without changing files on disk.
   await button(page, 'Restore').click()
   await expect(dialog).toBeHidden()
@@ -1125,4 +1141,15 @@ test('startup crash recovery restores project edits without overwriting disk, ha
   await expect(source(page)).toHaveText('Recovered chapter content')
   await expect(page.getByRole('alert')).toContainText('file on disk changed')
   await expect(button(page, 'Reload from disk')).toBeVisible()
+  await button(page, 'Dismiss error').click()
+  await mainFile(page).selectOption({ label: 'main.tex' })
+  await button(page, 'Compile').click()
+  await button(page, 'Trust and compile').click()
+  await expect(page.getByRole('alert')).toContainText('file on disk changed')
+  await expect(source(page)).toHaveText('Recovered chapter content')
+  expect(await page.evaluate(() => window.host.files[1].text)).not.toContain('Recovered chapter')
+  expect(await page.evaluate(() => window.host.jobs)).toHaveLength(0)
+  await button(page, 'Save').click()
+  await expect(status(page)).toHaveText('Saved')
+  expect(await page.evaluate(() => window.host.files[1].text)).toContain('Recovered chapter')
 })

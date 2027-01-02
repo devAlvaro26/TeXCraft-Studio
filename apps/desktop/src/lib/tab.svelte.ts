@@ -3,6 +3,7 @@ import { Compartment, StateEffect, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { undo, redo, undoDepth, redoDepth } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
+import { untrack } from 'svelte'
 import { createEditor, outline, type Heading, type SourceLanguage } from './editor'
 import type { OpenedDocument, Failure } from './desktop'
 
@@ -13,6 +14,7 @@ export class DocumentTab {
   dirty = $state(false)
   saving = $state(false)
   error: Failure | null = $state(null)
+  recoveryConflict?: Failure
   wrap = $state(true)
   canUndo = $state(false)
   canRedo = $state(false)
@@ -53,15 +55,16 @@ export class DocumentTab {
         this.dirty = !state.doc.eq(this.saved)
         clearTimeout(this.timer)
         this.timer = setTimeout(() => { this.entries = outline(state.doc, this.language) }, 200)
-        clearTimeout(this.draftTimer)
-        if (this.onDraft) {
-          this.draftTimer = setTimeout(() => { this.onDraft?.(this) }, 1200)
-        }
+        this.scheduleDraft()
       }
     })
     this.saved = this.view.state.doc
     if (this.recovered !== undefined && this.recovered !== this.file.text) {
-      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: this.recovered } })
+      // The edit callback reads build state. Tracking it in the attachment would
+      // remount the editor and lose the restored buffer when a build starts.
+      const insert = this.recovered
+      untrack(() => this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert } }))
+      clearTimeout(this.draftTimer)
       this.recovered = undefined
     }
     this.entries = outline(this.view.state.doc, this.language)
@@ -73,10 +76,16 @@ export class DocumentTab {
   }
 
   snapshot() { return this.view.state.doc }
+  scheduleDraft() {
+    clearTimeout(this.draftTimer)
+    if (this.onDraft) this.draftTimer = setTimeout(() => this.onDraft?.(this), 1200)
+  }
   acknowledge(snapshot: Text) {
     clearTimeout(this.draftTimer)
+    this.recoveryConflict = undefined
     this.saved = snapshot
     this.dirty = !this.view.state.doc.eq(snapshot)
+    if (this.dirty) this.scheduleDraft()
   }
   focus() { this.view.focus() }
   hasFocus() { return this.view.hasFocus }

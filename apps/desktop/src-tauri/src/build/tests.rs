@@ -2,6 +2,17 @@ use super::*;
 use crate::session::Session;
 
 #[test]
+fn incomplete_dependency_metadata_is_never_used_for_cache_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.fdb_latexmk");
+    fs::write(&path, "1234").unwrap();
+    assert_eq!(read_bounded_utf8(&path, 4).as_deref(), Some("1234"));
+    assert!(read_bounded_utf8(&path, 3).is_none());
+    fs::write(&path, [0xff]).unwrap();
+    assert!(read_bounded_utf8(&path, 4).is_none());
+}
+
+#[test]
 fn trust_main_and_revision_checks_precede_process_execution() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tex");

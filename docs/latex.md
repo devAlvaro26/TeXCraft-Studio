@@ -1,6 +1,6 @@
 # Local LaTeX builds
 
-## What the core does today
+## Build policy and diagnostics
 
 [The Rust core](../crates/texcraft-core/src/latexmk.rs) detects MiKTeX or TeX Live from an engine's `--version` banner and selects `latexmk` options and environment overrides for each distribution and engine (`pdfLaTeX`, `XeLaTeX`, or `LuaLaTeX`). [The log parser](../crates/texcraft-core/src/diagnostics.rs) recognizes `file:line: message` records, preserves the colon in a Windows drive letter, joins `(package)` continuation lines for package/class errors such as `fontspec`, pairs `! LaTeX Error: File ... not found.` messages with the following `Emergency stop.` record, and returns a positive line number. It tries to reconstruct paths wrapped at 79 or 80 bytes, the widths observed in MiKTeX. This heuristic may require checking the original log for other widths, encodings, or multiline messages. The [desktop compiler](../apps/desktop/src-tauri/src/build/mod.rs) uses this shared policy across all three engines and both distributions.
 
@@ -29,13 +29,17 @@ The host accepts main filenames ending in `.tex` or `.ltx` that contain letters,
 | BibTeX or Biber | Process the project's bibliography |
 | [SyncTeX](https://manpages.debian.org/testing/texlive-binaries/synctex.1.en.html) | Map source locations to PDF positions and back |
 
-All eight core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 (`MiKTeX-pdfTeX 4.27`, `MiKTeX-XeTeX 4.18`, `LuaHBTeX 1.25.7`) and latexmk 4.90**. Rust unit tests also validate TeX Live detection, command options, `max_print_line=4096` environment overrides, mixed-PATH tool resolution, and bundled-Perl fallback. Running the live integration matrix on an actual TeX Live installation is still pending.
+All eight core integration tests passed with pdfLaTeX, XeLaTeX, and LuaLaTeX on **Windows with MiKTeX 26.5 (`MiKTeX-pdfTeX 4.27`, `MiKTeX-XeTeX 4.18`, `LuaHBTeX 1.25.7`) and latexmk 4.90**. Rust unit tests also validate TeX Live detection, command options, `max_print_line=4096` environment overrides, mixed-PATH tool resolution, and bundled-Perl fallback. The live integration matrix has only been run with MiKTeX. See the [verification record](roadmap.md#verification-record).
 
 ## Incremental builds
 
 The desktop host reuses a temporary build cache outside the source folder for repeated builds of the same workspace root, main document, engine, and TeX distribution. After each successful build, the host snapshots independent copies of `<stem>.pdf` and `<stem>.synctex.gz` into a fresh immutable output directory so subsequent warm builds, failures, or cancellations never overwrite or truncate the previous PDF or its SyncTeX map.
 
-`latexmk` can skip rehashing a file when its integer modification time and byte size match the previous `.fdb_latexmk` entry. Before launching a warm build, Rust verifies SHA-256 fingerprints of project-local dependencies recorded in `.fdb_latexmk` (skipping links and paths outside the project root) and resets only changed or deleted entries in the cached `.fdb_latexmk`. User source files are never modified. Changing the main document, switching engines or distributions, or hitting a compile failure or cancellation discards the mutable cache so partial auxiliary files cannot poison the next build. On warm builds, MakeIndex transcripts (`.ilg`) are checked only when `.fdb_latexmk` still contains a `makeindex` rule.
+Before a warm build, Rust checks the project-local files recorded in `.fdb_latexmk`. It skips linked and out-of-project paths. For files up to 64 MiB, SHA-256 fingerprints detect edits even when size and timestamps are unchanged. Larger files use size and modification time, so a replacement that preserves both can go unnoticed. Close and reopen the project to force a cold build if needed.
+
+Rust resets changed or deleted records in the temporary database. The source files stay untouched by this check. A missing, oversized (over 8 MiB), or non-UTF-8 database prevents reuse. The host also drops the cache when it cannot identify any project dependencies. A successful PDF remains available even when caching is unavailable.
+
+Changing targets, changing distributions, or failing or canceling compilation discards the mutable cache. A preflight failure can retain an untouched cache. The current PDF and map remain paired on engine changes and build errors. Changing the main document clears the previous output. MakeIndex warnings use the main job's `.ilg` when a MakeIndex rule is present or the database is unavailable.
 
 Observed end-to-end desktop timings on Windows with MiKTeX 26.5, pdfLaTeX, and `latexmk 4.90` for the illustrated report with a local `.sty` package (including tool probes):
 
@@ -95,10 +99,11 @@ lualatex --version
 latexmk -norc -v
 ```
 
-On the development machine, MiKTeX could not find Perl on the usual `PATH`. The Perl installation bundled with Git for Windows ran the tests successfully. The following block uses it temporarily and restores the original environment when finished. If Perl already works, just run the Cargo command.
+On the development machine, MiKTeX could not find Perl on the usual `PATH`. The Perl installation bundled with Git for Windows ran the tests successfully. The following block temporarily adds that directory if necessary. It runs each engine's core fixtures and then runs the desktop tests once.
 
 ```powershell
 $previousPath = $env:Path
+$previousEngine = $env:TEXCRAFT_TEST_ENGINE
 try {
     if (-not (Get-Command perl -ErrorAction SilentlyContinue)) {
         $gitTools = Join-Path $env:ProgramFiles 'Git\usr\bin'
@@ -108,12 +113,16 @@ try {
     }
     latexmk -norc -v
     if ($LASTEXITCODE -ne 0) { throw 'Check your latexmk and Perl installations.' }
-    cargo test --locked --test latexmk -- --ignored --test-threads=1
-    if ($LASTEXITCODE -ne 0) { throw 'The TeX integration tests failed.' }
+    foreach ($engine in 'pdflatex', 'xelatex', 'lualatex') {
+        $env:TEXCRAFT_TEST_ENGINE = $engine
+        cargo test --locked --test latexmk -- --ignored --test-threads=1
+        if ($LASTEXITCODE -ne 0) { throw "The $engine fixtures failed." }
+    }
     cargo test --locked -p texcraft-desktop -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'The desktop build test failed.' }
 } finally {
     $env:Path = $previousPath
+    $env:TEXCRAFT_TEST_ENGINE = $previousEngine
 }
 ```
 
@@ -121,7 +130,7 @@ The full run requires the bibliography, font, and index tools above, SyncTeX, an
 
 Append `--skip texlab_completes` to the desktop command if TexLab is unavailable. To skip a missing bibliography backend, append `--skip biber` or `--skip bibtex` to both test commands. Use `--skip illustrated` if the illustration or index prerequisites are missing.
 
-The default engine is `pdflatex`. To test another engine in the core fixtures, set `$env:TEXCRAFT_TEST_ENGINE = 'xelatex'` or `$env:TEXCRAFT_TEST_ENGINE = 'lualatex'` before running the block. Afterward, use `$env:TEXCRAFT_TEST_ENGINE = $null` to restore the default. The desktop test suite exercises pdfLaTeX, XeLaTeX, and LuaLaTeX with the installed distribution (MiKTeX or TeX Live).
+For a single-engine core run, set `$env:TEXCRAFT_TEST_ENGINE` to `pdflatex`, `xelatex`, or `lualatex` before running the first Cargo command. The default is `pdflatex`. The desktop suite selects its own engines.
 
 **First use of MiKTeX.** Before starting latexmk, the tests and desktop host run `kpsewhich` to check whether the selected engine's format already exists (`pdftex`/`pdflatex.fmt`, `xetex`/`xelatex.fmt`, or `luahbtex`/`lualatex.fmt`). If the format is missing, the build stops with setup guidance. MiKTeX's format builder can enable its own installer even when the engine receives `-disable-installer`. During the initial LuaLaTeX validation, this caused an automatic installation of `lua-uni-algos`. Prepare formats and packages separately from routine builds. Engine options alone cannot guarantee offline operation.
 

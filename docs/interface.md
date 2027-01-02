@@ -10,6 +10,16 @@ Each modified tab has a dot. The footer describes the active document. Tab label
 
 **Open file** replaces the workspace with a [single document](editor.png). **Open example** creates an editable copy of [Circle Geometry](../apps/desktop/src-tauri/examples/circle.tex) in the app's local data folder on first use.
 
+### Recover unsaved changes
+
+After an unexpected exit, the welcome screen groups drafts by project. **Restore** opens the group as unsaved, undoable edits. Select the main document again before compiling. Press `Esc` to leave the backups available on the welcome screen. Opening and closing the same original separately preserves a dismissed backup. If that backup prevents a new one, save your current work manually.
+
+If a file changed on disk, review the recovered text. **Save** (`Ctrl+S`) on the affected tab writes your version. **Reload from disk** discards your edits after confirmation. Dismissing the warning does not allow **Save all** or **Compile** to overwrite the external version. **Save copy** writes to a new filename if the original is unavailable. A failed group restore offers a separate copy for each draft. **Discard** removes the selected backups.
+
+Backups include plain text and original paths in local app data. They are limited to 16 MiB per JSON file and run after a 1.2-second typing pause. A crash before a write finishes can lose the latest edits.
+
+### Keyboard shortcuts
+
 | Action | Windows shortcut |
 | --- | --- |
 | Open a project folder | `Ctrl+Shift+O` |
@@ -101,11 +111,13 @@ The Windows release passed this check in WebView2 at 125% system scaling. Chrome
 2. Terminate the desktop process without closing cleanly, then relaunch TeXCraft Studio. Confirm the **Recover unsaved changes** dialog opens automatically and lists the project and both files.
 3. Press `Esc` to dismiss the dialog and verify the Welcome screen shows **Recover unsaved changes**. Reopen the dialog and choose **Restore**.
 4. Confirm both tabs open as **Unsaved changes**, the files on disk remain unchanged, `Ctrl+Z` reverts to the disk text, and compiling still prompts for workspace trust.
-5. Modify one file externally before restoring and confirm the warning banner offers **Reload from disk**. Test **Save copy** on a draft whose original file was deleted, verify **Discard** removes a backup cleanly, and open **About TeXCraft Studio** in the toolbar to inspect the GPL-3.0 and component license notices.
+5. Change one original externally before restoring. Dismiss its warning, choose the main document, and try **Compile** and **Save all**. Both should select the conflicting tab with its recovered text intact. Resolve it explicitly with **Save** or **Reload from disk**.
+6. Delete a disposable original and use **Save copy**. Verify that an existing destination cannot be overwritten. With a separate backup, make an original unreadable after the dialog opens. Confirm that a failed restore shows an error inside the dialog and offers a copy of each file.
+7. Discard a draft and restart. Verify it stays gone. In **About TeXCraft Studio**, check the version against the running build and inspect the license notices.
 
 #### Standalone document check
 
-1. Launch the [Windows build](../README.md#get-started). Use a temporary copy of the example with a UTF-8 BOM, CRLF line endings, spaces, and a Unicode path.
+1. Launch the [Windows build](../CONTRIBUTING.md#set-up-a-checkout). Use a temporary copy of the example with a UTF-8 BOM, CRLF line endings, spaces, and a Unicode path.
 2. Press `Ctrl+O`, select that copy, and verify editor focus and file format. Select **Area** in the outline and verify line 12. Check the source in both themes.
 3. Edit, undo back to **Saved**, redo, save, close the document, and reopen it. Verify the changed bytes and original format.
 4. Edit again and close the window. Press `Esc` to keep editing. Open another file, choose **Discard**, then cancel the native picker. The buffer must still contain the edits.

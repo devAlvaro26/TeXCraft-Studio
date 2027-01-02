@@ -22,8 +22,12 @@ async fn run_io<T: Send + 'static>(
 ) -> Result<T, Failure> {
     let workspace = Arc::clone(state);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut session = workspace.try_lock().map_err(|_| {
-            Failure::new("busy", "Another file operation is in progress. Try again.")
+        // Concurrent tab backups can arrive together. Wait on this worker only.
+        let mut session = workspace.lock().map_err(|_| {
+            Failure::new(
+                "worker",
+                "The workspace is unavailable. Restart TeXCraft Studio.",
+            )
         })?;
         operation(&mut session)
     })
@@ -316,6 +320,11 @@ async fn export_pdf(
     .await
 }
 
+#[tauri::command]
+fn app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Workspace::default())
@@ -337,6 +346,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            app_version,
             start_build,
             cancel_build,
             navigate,

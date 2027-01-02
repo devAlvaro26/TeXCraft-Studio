@@ -2,9 +2,7 @@
 
 TeXCraft Studio is a local LaTeX editor for desktop computers. Open a folder, edit a chapter, compile the main document, and check the PDF alongside your source.
 
-**Project language** — Always use US English (`en-US`) for all project content and communication. The [language policy](AGENTS.md#required-language) applies to contributors and AI agents, including when a request arrives in another language.
-
-**Current status · H5** — Crash recovery preserves unsaved project and standalone edits under local app data without modifying user files, **About TeXCraft Studio** displays GPL-3.0 and third-party license notices, minimal Tauri capabilities/CSP are guard-tested, and the Windows x64 NSIS installer packages with a verified SHA-256 checksum.
+**Windows x64** is the current distribution target. The editor runs offline without an account. Compilation uses a separately installed LaTeX toolchain. The [milestone review](docs/roadmap.md) lists the implemented workflows, verification results, and remaining gaps in TeXstudio feature coverage.
 
 ![TeXCraft Studio on Windows showing the circle geometry chapter beside its compiled PDF](docs/navigation.png)
 
@@ -12,9 +10,9 @@ See the [interface guide](docs/interface.md) for keyboard controls, desktop chec
 
 ## Install on Windows x64
 
-Open the repository's **Releases** page, download the file ending in `_x64-setup.exe`, and run it to install TeXCraft Studio for your Windows account. The installer is unsigned and Windows may show a security warning. If WebView2 is missing, setup needs internet access to install it. See [Compile a document](#compile-a-document) for the separate LaTeX tools.
+Open the repository's **Releases** page, download the installer ending in `_x64-setup.exe` and its `.sha256` file, [check the download](docs/distribution.md#build-locally), and run the installer for your Windows account. The installer is unsigned, so Windows may show a security warning. If WebView2 is missing, setup needs internet access to install it. See [Compile a document](#compile-a-document) for the separate LaTeX tools.
 
-## Get started
+## Run from source
 
 On Windows, install stable Rust with the MSVC toolchain, Microsoft C++ Build Tools, WebView2, and Node.js with npm. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Development was tested with Node.js 26. Start at the repository root.
 
@@ -24,17 +22,23 @@ npm ci
 npm run tauri -- dev
 ```
 
+## Open and edit documents
+
 Choose **Open folder** (`Ctrl+Shift+O`), select a **Main document**, and open other files from the sidebar. Use `Ctrl+Page Up` and `Ctrl+Page Down` to switch tabs. Save one file with `Ctrl+S` or all modified files with `Ctrl+Shift+S`. The folder and main selection last until you close or replace the project.
 
-To edit one existing UTF-8 document, choose **Open file** (`Ctrl+O`). This replaces the current workspace. **Open example** creates an editable document once in the app's local data folder. Unsaved edits are backed up automatically under local app data so you can restore them after a crash without modifying your original files. Editing works offline without a TeX installation or an account. Open the info button in the toolbar to view **About TeXCraft Studio** and license notices.
+To edit one existing UTF-8 document, choose **Open file** (`Ctrl+O`). This replaces the current workspace. **Open example** creates an editable document once in the app's local data folder. Create new sources in your file manager before opening them. The editor preserves the UTF-8 byte order mark and LF or CRLF line endings. Choose **About TeXCraft Studio** in the toolbar to view the version and license notices.
 
-Run `npm run build:installer` in `apps/desktop` to create the Windows x64 installer and its SHA-256 checksum in `target/release-assets/` at the repository root. To build just the executable, run `npm run tauri -- build --no-bundle` and launch `target/release/texcraft-desktop.exe`. See [Windows distribution](docs/distribution.md) for tag-based GitHub Releases.
+### Recover edits after a crash
+
+After 1.2 seconds without typing, the editor requests a local backup. Drafts contain plain text and original paths in the app's local data folder. Each encoded backup has a 16 MiB limit. Recent changes can be lost before a backup finishes. Save regularly.
+
+On startup, choose **Restore** to reopen the edits without writing to disk. If the file changed on disk, review that tab before using **Save** or **Reload from disk**. **Save copy** exports a draft to a new file when the original is unavailable. **Discard** deletes the backup. Press `Esc` to decide later from the welcome screen.
 
 ## Compile a document
 
-Install MiKTeX or TeX Live with the LaTeX engine your document uses (`pdflatex`, `xelatex`, or `lualatex`), `latexmk`, and Perl (required on PATH for MiKTeX). See the [tool checks and setup guide](docs/latex.md). Select the **LaTeX engine** beside **Compile** (defaults to **pdfLaTeX**) and choose **Compile** (`Ctrl+Enter`) from any tab to build the main document. Standalone `.tex` and `.ltx` documents also work. Only approve projects you trust. Local TeX tools can read and write files on your computer.
+Install MiKTeX or TeX Live with the LaTeX engine your document uses (`pdflatex`, `xelatex`, or `lualatex`), `latexmk`, and a working Perl interpreter. See the [tool checks and setup guide](docs/latex.md). Select the **LaTeX engine** beside **Compile** (defaults to **pdfLaTeX**) and choose **Compile** (`Ctrl+Enter`) from any tab to build the main document. Standalone `.tex` and `.ltx` documents also work. Only approve projects you trust. Local TeX tools can read and write files on your computer.
 
-After confirmation, TeXCraft Studio saves modified files, checks for conflicts, and starts the build. Keep editing or choose **Cancel**. Changing the engine keeps your trust decision for the open workspace and leaves the current PDF and SyncTeX map paired until you rebuild; closing or replacing the workspace restores **pdfLaTeX**. The first successful build opens a split view when space allows. Use **Editor**, **Split**, or **PDF** in the status bar to switch views. The preview remembers the page, zoom, and scroll position across builds.
+After confirmation, TeXCraft Studio saves modified files, checks for conflicts, and starts the build. An unresolved recovery conflict stops automatic saves and compilation. Keep editing or choose **Cancel**. Changing the engine keeps your trust decision for the open workspace and leaves the current PDF and SyncTeX map paired until you rebuild. Closing or replacing the workspace restores **pdfLaTeX**. The first successful build opens a split view when space allows. Use **Editor**, **Split**, or **PDF** in the status bar to switch views. The preview remembers the page, zoom, and scroll position across builds.
 
 Choose an underlined error to jump to the reported line, even in a closed chapter. Use **Build log** for the tool output. **Previous PDF** marks a preview that may be out of date. **Export PDF** saves the last successful result to a new filename. Export before closing the project, replacing it, or changing the main document. The app keeps build output temporarily.
 
@@ -52,42 +56,19 @@ Try the [fonts project](crates/texcraft-core/tests/fixtures/fonts) with `pdflate
 
 See the [navigation check](docs/interface.md#navigation-check) for a two-page example.
 
-## Run the checks
-
-Stop the development server before running the browser tests. In `apps/desktop`, run `npm run build` for strict TypeScript and Svelte checks plus the frontend build. Run `npm test` with Google Chrome installed. The Playwright suite uses a simulated native bridge. Verify the [native picker and close behavior](docs/interface.md#desktop-check) separately in the executable.
-
-Run the Rust checks from the repository root with Rustfmt and Clippy installed.
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-```
-
-The first workspace build fetches the locked Rust dependencies, including the desktop host. For the libraries alone, run `cargo test --locked -p texcraft-core -p texcraft-io`. See the [document API and file policy](docs/architecture.md#opening-and-saving-documents) for details.
-
-The quick run skips sixteen integration tests. The full run uses MiKTeX or TeX Live (pdfLaTeX, XeLaTeX, and LuaLaTeX), latexmk, Perl, BibTeX, Biber, biblatex, MakeIndex, graphicx, makeidx, lmodern, fontspec, pdftotext, pdfimages, pdffonts, SyncTeX, and TexLab. If TexLab is unavailable, append `--skip texlab_completes` to the second command.
-
-```sh
-cargo test --locked --test latexmk -- --ignored --test-threads=1
-cargo test --locked -p texcraft-desktop -- --ignored --test-threads=1
-```
-
-If MiKTeX cannot find Perl on Windows, see the [environment checks](docs/latex.md). Tests use copies of the project fixtures under `target/texcraft-tests/`.
-
 ## Project guides
 
-| Task | Guide |
+| Topic | Guide |
 | --- | --- |
-| Choose the next task and check its acceptance criteria | [Roadmap](docs/roadmap.md) |
-| Understand how Rust, Tauri, Svelte, and local processes work together | [Architecture](docs/architecture.md) |
-| Design the editor, PDF viewer, and error states | [Interface](docs/interface.md) |
-| Work with engines, references, security, and integration tests | [LaTeX builds](docs/latex.md) |
-| Create a Windows installer or publish a tagged release | [Windows distribution](docs/distribution.md) |
-| Work with Codex and project skills | [Agent instructions](AGENTS.md) |
+| Feature coverage and test evidence | [Milestones](docs/roadmap.md) |
+| Development setup, checks, and pull requests | [Contributing](CONTRIBUTING.md) |
+| Rust libraries, Tauri commands, and data ownership | [Architecture](docs/architecture.md) |
+| Keyboard controls, PDF preview, and desktop checks | [Interface](docs/interface.md) |
+| Distributions, fonts, bibliographies, and troubleshooting | [Local LaTeX builds](docs/latex.md) |
+| Installer, versioning, and releases | [Windows distribution](docs/distribution.md) |
 
-## Next task for an AI agent
+Use US English (`en-US`) for project content and communication. Preserve user documents, proper names, and raw tool output.
 
-Start a Codex session at the repository root. Name a skill explicitly or let Codex select one for the task. If the session was open when the skills were created, reopen it to refresh the catalog.
+## License
 
-> Use $texcraft-latex, $texcraft-rust, and $texcraft-ui to complete post-H5 validation from docs/distribution.md and docs/roadmap.md: run the clean Windows installer/upgrade/uninstall check, run the live TeX Live integration matrix, or validate Linux or macOS natively before announcing support for additional platforms.
+TeXCraft Studio is distributed under the [GNU General Public License, version 3](LICENSE) (`GPL-3.0-only`). **About TeXCraft Studio** shows the running version and component notices.

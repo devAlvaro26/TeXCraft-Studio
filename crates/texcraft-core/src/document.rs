@@ -33,7 +33,7 @@ impl std::error::Error for DocumentError {}
 
 /// One UTF-8 document. The editor sees LF separators and controls the final
 /// newline. The original BOM and line ending style are restored on export.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Document {
     text: String,
     has_bom: bool,

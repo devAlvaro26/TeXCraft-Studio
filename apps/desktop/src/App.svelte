@@ -38,7 +38,9 @@
   let shortcuts: HTMLDialogElement
   let recoveryDialog: HTMLDialogElement
   let aboutDialog: HTMLDialogElement
+  let version = $state('')
   let recoveryDrafts: RecoveryDraft[] = $state([])
+  let failedGroup = $state<string | null>(null)
   let openButton: HTMLButtonElement | undefined = $state()
   let quitAfterSave = false
 
@@ -100,13 +102,13 @@
     const listening = desktop.onQuit(() => request('quit')).then(stop => {
       if (disposed) stop()
       else {
-        ready = true
         void desktop.listRecovery().then(async drafts => {
           if (disposed || !drafts.length) return
           recoveryDrafts = drafts
           await tick()
-          if (!disposed && !workspace && !recoveryDialog.open) recoveryDialog.showModal()
-        }).catch(() => {})
+          if (!disposed && !workspace && !document.querySelector('dialog[open]')) recoveryDialog.showModal()
+        }).catch(reason => { failure = asFailure(reason) })
+          .finally(() => { ready = true })
       }
       return stop
     }).catch(reason => { failure = asFailure(reason) })
@@ -118,13 +120,26 @@
   })
 
   function persistDraft(tab: DocumentTab) {
-    if (saving || switching || !tabs.includes(tab)) return
+    if (!tabs.includes(tab)) return
+    if (saving || switching) return tab.scheduleDraft()
     const { id, revision } = tab.file
-    void desktop.saveRecoveryDraft(id, revision, tab.snapshot().toString()).catch(() => {})
+    void desktop.saveRecoveryDraft(id, revision, tab.snapshot().toString()).catch(reason => {
+      if (tabs.includes(tab) && tab.file.revision === revision) tab.error ??= asFailure(reason)
+    })
+  }
+
+  async function showAbout() {
+    aboutDialog.showModal()
+    try {
+      version = await desktop.version()
+    } catch {
+      version = 'unavailable'
+    }
   }
 
   async function restoreGroup(group: RecoveryGroup) {
-    if (switching || saving || build.busy) return
+    if (workspace || switching || saving || build.busy) return
+    failedGroup = null
     const ids = group.drafts.map(draft => draft.id)
     navigationId++
     switching = true
@@ -136,10 +151,11 @@
       const opened = restored.documents.map(({ document, recoveredText, diskChanged }) => {
         const tab = new DocumentTab(document, build.edited, persistDraft, recoveredText)
         if (diskChanged) {
-          tab.error = {
+          tab.recoveryConflict = {
             code: 'conflict',
-            message: 'Recovered unsaved changes, but the file on disk changed since the backup. Review your edits, save to overwrite, or reload from disk.',
+            message: 'The file on disk changed since the backup. Review this tab and use Save to overwrite the file, or reload from disk.',
           }
+          tab.error = tab.recoveryConflict
         }
         return tab
       })
@@ -148,6 +164,7 @@
       recoveryDrafts = recoveryDrafts.filter(draft => !ids.includes(draft.id))
       if (recoveryDialog.open) recoveryDialog.close()
     } catch (reason) {
+      failedGroup = group.key
       failure = asFailure(reason)
     } finally {
       switching = false
@@ -157,6 +174,7 @@
 
   async function discardGroup(group: RecoveryGroup) {
     if (switching || saving) return
+    switching = true
     const ids = group.drafts.map(draft => draft.id)
     failure = null
     try {
@@ -165,6 +183,8 @@
       if (!recoveryDrafts.length && recoveryDialog.open) recoveryDialog.close()
     } catch (reason) {
       failure = asFailure(reason)
+    } finally {
+      switching = false
     }
   }
 
@@ -356,8 +376,15 @@
     else openButton?.focus()
   }
 
-  async function save(targets: DocumentTab[]): Promise<boolean> {
+  async function save(targets: DocumentTab[], explicit = false): Promise<boolean> {
     if (saving) return false
+    // Compiling and saving a group must never resolve an external edit implicitly.
+    const conflict = targets.find(tab => tab.recoveryConflict)
+    if (!explicit && conflict?.recoveryConflict) {
+      conflict.error = conflict.recoveryConflict
+      await select(conflict)
+      return false
+    }
     // Capture all requested buffers before any write yields to later edits.
     const writes = targets.map(tab => ({ tab, snapshot: tab.snapshot() }))
     saving = true
@@ -442,6 +469,12 @@
       if (action !== 'close' || !project) await build.stop()
       if (targets.length && !(await save(targets))) return
       if (action === 'quit') {
+        if (project) await desktop.closeProject(project.id)
+        else if (active) await desktop.close(active.file.id)
+        project = null
+        active = null
+        tabs = []
+        build.reset()
         await desktop.quit()
       } else if (action === 'closeProject' && project) {
         await desktop.closeProject(project.id)
@@ -505,7 +538,7 @@
       void select(tabs[(tabs.indexOf(active) + tabs.length + offset) % tabs.length])
     } else if (mod && key === 's') {
       if (event.shiftKey && unsaved.length) void save(unsaved)
-      else if (active?.dirty) void save([active])
+      else if (active?.dirty) void save([active], true)
     } else if (mod && key === 'w' && active) request('close')
     else return
     event.preventDefault()
@@ -535,7 +568,7 @@
         <FileText size={17} /><span>Open file</span>
       </button>
       <button class="button quiet" disabled={!active?.dirty || saving || switching} aria-label="Save" title="Save (Ctrl+S)"
-        onclick={() => { if (active) { active.focus(); void save([active]) } }}><Save size={16} /><span>Save</span></button>
+        onclick={() => { if (active) { active.focus(); void save([active], true) } }}><Save size={16} /><span>Save</span></button>
       <label class="sr-only" for="build-engine">LaTeX engine</label>
       <select id="build-engine" class="engine-select" title="LaTeX engine"
         disabled={saving || switching || build.busy} bind:value={build.engine}>
@@ -555,7 +588,7 @@
     <button class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (F1)" onclick={() => shortcuts.showModal()}>
       <Keyboard size={19} />
     </button>
-    <button class="icon" aria-label="About TeXCraft Studio" title="About and licenses" onclick={() => aboutDialog.showModal()}>
+    <button class="icon" aria-label="About TeXCraft Studio" title="About and licenses" onclick={showAbout}>
       <Info size={18} />
     </button>
     <button class="icon" aria-label={dark ? 'Use light theme' : 'Use dark theme'} title={dark ? 'Use light theme' : 'Use dark theme'} onclick={toggleTheme}>
@@ -677,12 +710,17 @@
       <button class="icon" aria-label="Close recovery dialog" onclick={() => recoveryDialog.close()}><X size={18}/></button>
     </div>
     <p>TeXCraft Studio found unsaved edits from a previous session. Restoring opens them as unsaved changes without modifying your original files on disk.</p>
+    {#if failure}<p role="alert">{failure.message}</p>{/if}
     <div class="recovery-list">
       {#each recoveryGroups as group (group.key)}
         <div class="recovery-group">
           <div class="recovery-meta">
             <strong>{group.isProject ? group.title : group.drafts[0].name}</strong>
-            {#if group.isProject}
+            {#if failedGroup === group.key}
+              {#each group.drafts as draft (draft.id)}
+                <button class="link recovery-copy" disabled={switching} onclick={() => exportRecovery(draft)}>Save copy of {draft.path}</button>
+              {/each}
+            {:else if group.isProject}
               <span>{group.drafts.map(d => d.path).join(', ')}</span>
             {:else}
               <span>{group.drafts[0].path}</span>
@@ -711,7 +749,7 @@
       <h1 id="about-title">About TeXCraft Studio</h1>
       <button class="icon" aria-label="Close about dialog" onclick={() => aboutDialog.close()}><X size={18}/></button>
     </div>
-    <p><strong>Version 0.1.0</strong> — Offline local LaTeX editor for desktop computers. Editing and compiling work locally without an account or cloud service.</p>
+    <p>{#if version}<strong>Version {version}</strong> — {/if}Offline local LaTeX editor for desktop computers. Editing and compiling work locally without an account or cloud service.</p>
     <p>TeXCraft Studio is free software distributed under the GNU General Public License, version 3 (GPL-3.0). It is provided WITHOUT ANY WARRANTY; see the <code>LICENSE</code> file included with the source distribution for details.</p>
     <div class="about-licenses">
       <h2>Bundled open-source components</h2>

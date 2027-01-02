@@ -12,7 +12,7 @@ use crate::session::Failure;
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_LISTED_ENTRIES: usize = 128;
+pub(crate) const MAX_LISTED_ENTRIES: usize = 128;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct RecoveryEntry {
@@ -24,6 +24,18 @@ pub(crate) struct RecoveryEntry {
     pub base_sha256: String,
     pub text: String,
     pub saved_at_unix: u64,
+}
+
+impl RecoveryEntry {
+    // DocumentFile always stores a canonical parent. A replacement link must
+    // never redirect a restore or cause listing to prune an unrelated draft.
+    pub fn has_original_parent(&self) -> bool {
+        self.path.parent().is_some_and(|parent| {
+            parent
+                .canonicalize()
+                .is_ok_and(|resolved| resolved == parent)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,15 +65,11 @@ impl RecoveryStore {
         &self,
         path: &Path,
         project_root: Option<&Path>,
-        name: String,
         display_path: String,
-        base_text: &str,
+        base_sha256: &str,
         draft_text: &str,
+        replace: bool,
     ) -> Result<(), Failure> {
-        if draft_text == base_text {
-            self.clear_path(path);
-            return Ok(());
-        }
         if draft_text.contains('\0') || draft_text.contains('\r') {
             return Err(Failure::new(
                 "format",
@@ -69,56 +77,73 @@ impl RecoveryStore {
             ));
         }
         if draft_text.len() as u64 > MAX_ENTRY_BYTES {
-            return Ok(());
+            return Err(Failure::new(
+                "recovery",
+                "The recovery backup exceeds the 16 MiB limit. Save your changes manually.",
+            ));
         }
         self.ensure_dir()?;
         let entry = RecoveryEntry {
             version: SCHEMA_VERSION,
             path: path.to_owned(),
             project_root: project_root.map(Path::to_owned),
-            name,
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             display_path,
-            base_sha256: sha256_hex(base_text.as_bytes()),
+            base_sha256: base_sha256.to_owned(),
             text: draft_text.to_owned(),
             saved_at_unix: now_unix(),
         };
         let bytes = serde_json::to_vec(&entry)
             .map_err(|_| Failure::new("recovery", "Could not encode the recovery backup."))?;
         if bytes.len() as u64 > MAX_ENTRY_BYTES {
-            return Ok(());
+            return Err(Failure::new(
+                "recovery",
+                "The recovery backup exceeds the 16 MiB limit. Save your changes manually.",
+            ));
         }
         let target = self.entry_path(&entry_id(path));
         let write = || -> std::io::Result<()> {
             let mut staged = tempfile::NamedTempFile::new_in(&self.dir)?;
             staged.write_all(&bytes)?;
             staged.as_file().sync_all()?;
-            staged.persist(&target).map_err(|err| err.error)?;
+            if replace {
+                staged.persist(&target)
+            } else {
+                staged.persist_noclobber(&target)
+            }
+            .map_err(|err| err.error)?;
             Ok(())
         };
         write().map_err(|error| {
-            Failure::new(
-                "recovery",
-                format!("Could not save a recovery backup. {error}"),
-            )
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Failure::new("recovery", "A previous backup already exists. Save your edits manually, then restore or discard the backup from the welcome screen.");
+            }
+            Failure::new("recovery", format!("Could not save a recovery backup. {error}"))
         })
     }
 
     pub fn clear_path(&self, path: &Path) {
-        let target = self.entry_path(&entry_id(path));
-        let _ = fs::remove_file(target);
+        let _ = self.discard(&[entry_id(path)]);
     }
 
     pub fn discard(&self, ids: &[String]) -> Result<(), Failure> {
+        if ids.iter().any(|id| !is_valid_id(id)) {
+            return Err(Failure::stale());
+        }
+        self.check_dir_not_link()?;
         for id in ids {
-            if !is_valid_id(id) {
-                return Err(Failure::stale());
-            }
             let target = self.entry_path(id);
-            if let Ok(meta) = fs::symlink_metadata(&target)
-                && meta.is_file()
-                && !is_link(&meta)
+            if let Err(error) = fs::remove_file(target)
+                && error.kind() != std::io::ErrorKind::NotFound
             {
-                let _ = fs::remove_file(&target);
+                return Err(Failure::new(
+                    "recovery",
+                    format!("Could not discard the recovery backup. {error}"),
+                ));
             }
         }
         Ok(())
@@ -147,7 +172,10 @@ impl RecoveryStore {
             return Ok(Vec::new());
         };
         let mut summaries = Vec::new();
-        for item in entries.flatten().take(MAX_LISTED_ENTRIES) {
+        for item in entries.flatten() {
+            if summaries.len() >= MAX_LISTED_ENTRIES {
+                break;
+            }
             let file_path = item.path();
             if file_path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
@@ -162,8 +190,11 @@ impl RecoveryStore {
                 continue;
             };
             // Drop any draft whose saved file on disk already matches the draft text verbatim.
-            let (disk_changed, missing) = match DocumentFile::open(&entry.path) {
-                Ok(doc) => {
+            let (disk_changed, missing) = match entry
+                .has_original_parent()
+                .then(|| DocumentFile::open(&entry.path))
+            {
+                Some(Ok(doc)) => {
                     let current = doc.document().text();
                     if current == entry.text {
                         let _ = fs::remove_file(&file_path);
@@ -171,7 +202,7 @@ impl RecoveryStore {
                     }
                     (sha256_hex(current.as_bytes()) != entry.base_sha256, false)
                 }
-                Err(_) => (false, true),
+                _ => (false, true),
             };
             let project = entry.project_root.as_ref().and_then(|root| {
                 let meta = fs::symlink_metadata(root).ok()?;
@@ -193,7 +224,7 @@ impl RecoveryStore {
             summaries.push(RecoverySummary {
                 id: stem.to_owned(),
                 name: entry.name,
-                path: entry.display_path,
+                path: entry.display_path.trim_start_matches(r"\\?\").to_owned(),
                 project_key,
                 project_name,
                 disk_changed,
@@ -306,7 +337,18 @@ fn read_entry_file(path: &Path) -> Option<RecoveryEntry> {
         return None;
     }
     let entry: RecoveryEntry = serde_json::from_slice(&bytes).ok()?;
-    if entry.version != SCHEMA_VERSION || entry.text.contains('\0') || entry.text.contains('\r') {
+    if entry.version != SCHEMA_VERSION
+        || !entry.path.is_absolute()
+        || entry.path.file_name()?.to_string_lossy() != entry.name
+        || entry_id(&entry.path) != path.file_stem()?.to_str()?
+        || entry
+            .project_root
+            .as_ref()
+            .is_some_and(|root| !root.is_absolute() || !entry.path.starts_with(root))
+        || !is_valid_id(&entry.base_sha256)
+        || entry.text.contains('\0')
+        || entry.text.contains('\r')
+    {
         return None;
     }
     Some(entry)
@@ -320,31 +362,18 @@ mod tests {
     fn saves_lists_prunes_exports_and_discards_recovery_drafts_safely() {
         let dir = tempfile::tempdir().unwrap();
         let store = RecoveryStore::new(dir.path().join("recovery"));
-        let doc = dir.path().join("Chapter α.tex");
+        let doc = dir.path().canonicalize().unwrap().join("Chapter α.tex");
         fs::write(&doc, "Original text\n").unwrap();
-
-        // Identical text produces no backup file.
-        store
-            .save_draft(
-                &doc,
-                None,
-                "Chapter α.tex".into(),
-                doc.display().to_string(),
-                "Original text\n",
-                "Original text\n",
-            )
-            .unwrap();
-        assert!(store.list().unwrap().is_empty());
 
         // Unsaved draft is persisted outside the source folder without altering the original file.
         store
             .save_draft(
                 &doc,
                 None,
-                "Chapter α.tex".into(),
                 doc.display().to_string(),
-                "Original text\n",
+                &sha256_hex(b"Original text\n"),
                 "Recovered text\n",
+                false,
             )
             .unwrap();
         assert_eq!(fs::read_to_string(&doc).unwrap(), "Original text\n");
@@ -371,10 +400,10 @@ mod tests {
             .save_draft(
                 &doc,
                 None,
-                "Chapter α.tex".into(),
                 doc.display().to_string(),
-                "External edit\n",
+                &sha256_hex(b"External edit\n"),
                 "Saved before crash\n",
+                false,
             )
             .unwrap();
         fs::write(&doc, "Saved before crash\n").unwrap();
@@ -389,16 +418,16 @@ mod tests {
     fn marks_deleted_originals_missing_and_ignores_corrupt_entries() {
         let dir = tempfile::tempdir().unwrap();
         let store = RecoveryStore::new(dir.path().join("recovery"));
-        let doc = dir.path().join("notes.tex");
+        let doc = dir.path().canonicalize().unwrap().join("notes.tex");
         fs::write(&doc, "Draft\n").unwrap();
         store
             .save_draft(
                 &doc,
                 None,
                 "notes.tex".into(),
-                "notes.tex".into(),
-                "Draft\n",
+                &sha256_hex(b"Draft\n"),
                 "Unsaved edit\n",
+                false,
             )
             .unwrap();
         fs::write(
@@ -408,6 +437,16 @@ mod tests {
             "{not valid json",
         )
         .unwrap();
+        let original = entry_id(&doc);
+        let renamed = "b".repeat(64);
+        fs::copy(store.entry_path(&original), store.entry_path(&renamed)).unwrap();
+        assert!(store.read_entry(&renamed).is_err());
+        assert!(
+            store
+                .discard(&[original.clone(), "../escape".into()])
+                .is_err()
+        );
+        assert!(store.read_entry(&original).is_ok());
         fs::remove_file(&doc).unwrap();
         let list = store.list().unwrap();
         assert_eq!(list.len(), 1);

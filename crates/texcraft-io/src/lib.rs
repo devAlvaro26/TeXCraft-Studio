@@ -81,6 +81,13 @@ impl DocumentFile {
         self.document.revision() != self.saved_revision()
     }
 
+    /// Commit a client snapshot, keeping the previous buffer and revision on failure.
+    pub fn save_text(&mut self, text: &str) -> Result<u64, FileError> {
+        let previous = self.document.clone();
+        self.set_text(text).map_err(FileError::Format)?;
+        self.save().inspect_err(|_| self.document = previous)
+    }
+
     /// Synchronously save the current editor revision.
     pub fn save(&mut self) -> Result<u64, FileError> {
         let receipt = self.prepare_save()?.write()?;

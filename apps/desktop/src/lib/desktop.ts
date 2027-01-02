@@ -113,6 +113,7 @@ export function asFailure(error: unknown): Failure {
 // Paths returned to the frontend are display text only. All commands refer
 // to the document selected by the native host, never to a user-supplied path.
 export const desktop = {
+  version: () => invoke<string>('app_version'),
   build: (workspace: number, main: number | null, engine: Engine, revisions: [number, number][], trust: boolean,
     notify: (progress: Progress) => void) =>
     invoke<BuildReport>('start_build', { workspace, main, engine, revisions, trust, progress: new Channel<Progress>(notify) }),

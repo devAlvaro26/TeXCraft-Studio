@@ -1,8 +1,8 @@
 # TeXCraft Studio architecture
 
-## Initial decisions
+## Design
 
-Build a local desktop app with a Rust core and a Svelte frontend using strict TypeScript. [Tauri 2](https://v2.tauri.app/concept/architecture/) connects the system webview to Rust. Windows with MiKTeX is the first validation platform. Design path handling, process management, and keyboard shortcuts so they can be tested on Linux and macOS later.
+TeXCraft Studio is a local desktop application with a Rust core and a Svelte frontend using strict TypeScript. [Tauri 2](https://v2.tauri.app/concept/architecture/) connects the system webview to Rust. Windows x64 with WebView2 and MiKTeX is the primary validation environment.
 
 The editor **coordinates existing LaTeX tools**. This lets us focus on protecting documents, producing correct PDFs, and navigating to errors. Maintaining a custom TeX engine would also require compatibility work for document classes, fonts, packages, and bibliographies.
 
@@ -22,7 +22,8 @@ The [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html)
 
 ```text
 TeXCraft-Studio/
-├── AGENTS.md                       shared instructions for agents
+├── CONTRIBUTING.md                 development setup and verification
+├── AGENTS.md                       repository instructions
 ├── .agents/skills/                 Rust, UI, and LaTeX workflows
 ├── .github/workflows/release.yml   checks and publishes tagged Windows builds
 ├── Cargo.toml and Cargo.lock       workspace and reproducible dependency resolution
@@ -41,11 +42,14 @@ TeXCraft-Studio/
 ├── docs/                           decisions, milestones, and design
 └── apps/desktop/
     ├── package.json and package-lock.json
-    ├── scripts/build-installer.mjs Windows installer version and release assets
+    ├── scripts/                    installer build and installed binary verification
     ├── src/App.svelte              window, dialogs, and save coordination
     ├── src/lib/                    CodeMirror tabs, PDF preview, project files, and typed bridge
     ├── tests/                      Playwright workflows with simulated IPC
     └── src-tauri/                  Rust host, project catalog, session, and permissions
+        ├── src/main.rs             command handlers and window lifecycle
+        ├── src/project.rs          project scan and path checks
+        ├── src/session.rs          documents, revisions, restore, and build requests
         ├── src/recovery.rs         atomic crash-recovery backups in app local data
         ├── src/build/              tool checks, process supervision, SyncTeX, and PDF export
         └── src/session/            workspace navigation and TexLab requests
@@ -74,7 +78,7 @@ The adapter exposes three steps for callers that manage asynchronous writes dire
 2. Move the job to a blocking I/O worker and call `write`. Editing may continue. A failed write or a dropped, unstarted job frees the save slot.
 3. Return a successful receipt to `finish_save` on the originating session, even if the buffer changed. Acknowledging revision 7 leaves revision 8 dirty.
 
-The desktop host runs the adapter's combined `save` on a blocking worker. The UI captures an immutable CodeMirror snapshot and sends its text only on save. When Rust acknowledges the write, the UI compares the current buffer with that snapshot. Edits made during the write stay pending. Undoing back to the saved text clears the unsaved indicator.
+The desktop host uses `DocumentFile::save_text` on a blocking worker. This commits a CodeMirror snapshot and restores the previous Rust buffer on error. Recovery and build checks therefore keep the last acknowledged base revision after a failed write. The UI compares the current buffer with the successful snapshot and schedules another backup for edits made during the write. Undoing back to the saved text clears the unsaved indicator.
 
 ### File policy and limits
 
@@ -106,11 +110,15 @@ Keep documents in their original folders. The window persists its theme in webvi
 
 ## Local builds and PDF preview
 
-The [build controller](../apps/desktop/src/lib/build.svelte.ts) handles one explicit request at a time and defaults to `pdfLaTeX`. It asks for trust on first use and saves pending edits before sending the workspace ID, main selection, typed engine choice (`pdflatex`, `xelatex`, or `lualatex`), and all open document ID and revision pairs. The [session](../apps/desktop/src-tauri/src/session.rs) validates that set, rechecks file identity and bytes, and resolves the main document. Standalone files use their parent folder. A failed check stops the build and can identify the tab that needs attention. Changing the selected engine keeps workspace trust intact and preserves the paired PDF and SyncTeX output until the next build; closing or replacing the workspace resets both trust and the default engine.
+The [build controller](../apps/desktop/src/lib/build.svelte.ts) handles one explicit request at a time and defaults to `pdfLaTeX`. It asks for trust on first use and saves pending edits before sending the workspace ID, main selection, typed engine choice (`pdflatex`, `xelatex`, or `lualatex`), and all open document ID and revision pairs. The [session](../apps/desktop/src-tauri/src/session.rs) validates that set, rechecks file identity and bytes, and resolves the main document. Standalone files use their parent folder. A failed check stops the build and can identify the tab that needs attention. Changing the selected engine keeps workspace trust intact and preserves the paired PDF and SyncTeX output until the next build. Closing or replacing the workspace resets both trust and the default engine.
 
 The [Rust coordinator](../apps/desktop/src-tauri/src/build/mod.rs) allocates a unique job ID. A blocking worker runs the probes and latexmk without holding the session lock. A [Tauri channel](https://v2.tauri.app/develop/calling-rust/) delivers the job ID and progress. The command promise resolves with the final result. Each channel ignores late progress once its request finishes. Cancel targets an individual job. Closing or replacing a workspace waits for cancellation before releasing it.
 
-The UI marks the result as older if editing continues. Builds use three separated temporary directories outside the source folder: a fresh per-attempt log directory for tool probes and console output, a persistent build cache keyed by `(root, main, engine, distribution)` that `latexmk` reuses across warm builds, and a fresh immutable snapshot directory holding independent copies of the validated `<stem>.pdf` and `<stem>.synctex.gz` for each successful build. Before a warm build, Rust verifies SHA-256 fingerprints of tracked project-local dependencies from `.fdb_latexmk` and selectively zeros only changed or missing entries inside the cached `.fdb_latexmk` so same-second, same-size edits still trigger rebuilds without touching user files. Switching the main document, engine, or distribution, or encountering a compile failure or cancellation, discards the mutable cache while preserving the last published PDF and SyncTeX snapshot untouched. Pre-compile setup errors keep an unmodified cache intact. Rust keeps the latest successful snapshot and the latest failed attempt logs for that target. Changing the main document clears the outputs. Switching workspaces also resets trust. The [preview](../apps/desktop/src/lib/PdfPreview.svelte) requests the retained PDF by ID, keeps the displayed document until its replacement loads, and ignores late replies. Each [page renderer](../apps/desktop/src/lib/pdf.ts) owns its canvas and text layer. Only visible and nearby pages mount. Leaving that range or changing the scale cancels the rendering task. Page dimensions start with an estimate from the first sheet and update as pages load.
+The UI marks the result as older if editing continues. The host keeps attempt logs, a mutable build cache, and the published PDF and SyncTeX snapshot in separate temporary directories outside the project. Only a successful build replaces the published snapshot. A failed or canceled compile discards its mutable cache. A preflight error can retain the untouched cache. Changing the main document clears the old output, and changing workspaces resets trust.
+
+Cache reuse requires a matching root, main document, engine, and distribution. The host reads a complete UTF-8 `.fdb_latexmk` up to 8 MiB and tracks project-local dependencies. It fingerprints regular files up to 64 MiB by content and larger files by length and modification time. See [incremental builds](latex.md#incremental-builds) for invalidation and limitations.
+
+The [preview](../apps/desktop/src/lib/PdfPreview.svelte) requests the retained PDF by ID, keeps the displayed document until its replacement loads, and ignores late replies. Each [page renderer](../apps/desktop/src/lib/pdf.ts) owns its canvas and text layer. Only visible and nearby pages mount. Leaving that range or changing the scale cancels the rendering task. Page dimensions start with an estimate from the first sheet and update as pages load.
 
 Rust matches [diagnostic paths](../apps/desktop/src-tauri/src/build/diagnostic.rs) to catalog entries without opening paths from logs. Paths are relative to the main document's directory or absolute under the workspace root. Only a matching catalog index or the current standalone file can be a navigation target. The UI opens closed files through the usual project command, checks the one-based line against the current CodeMirror buffer, and changes only the selection and scroll position.
 
@@ -141,9 +149,11 @@ During an active build, **Cancel** replaces **Compile** and additional compile s
 
 ## Crash recovery
 
-While an editor tab has unsaved changes, the UI sends a debounced `save_recovery_draft` snapshot (1.2 seconds after typing pauses) using the open document's session ID and last confirmed revision. Rust validates the revision and writes a versioned JSON backup atomically via `tempfile::NamedTempFile` inside `app_local_data_dir()/recovery/<sha256(path)>.json`—never inside the user's project folder. Each entry stores a SHA-256 hash of the saved disk text alongside the draft text (bounded to 16 MiB) and skips symlinks or reparse points.
+Each tab sends a snapshot 1.2 seconds after typing pauses. A pending save or workspace change defers the timer. Blocking workers serialize file operations, and Rust ignores a snapshot whose saved revision has already been superseded. The host stages a versioned JSON file under `app_local_data_dir()/recovery/`, syncs it, and publishes it atomically. The filename is a hash of the original path. The file contains readable source text, the original path, optional project root, and a hash of the saved text. The 16 MiB limit applies to the encoded entry. A failed backup leaves the previous copy intact.
 
-Saving, reloading, or cleanly closing a document or workspace deletes its recovery backup immediately. On startup after an unexpected termination, `list_recovery_drafts` prunes any draft whose text already matches disk, flags files modified externally since the backup (`diskChanged`), and flags deleted originals (`missing`). Restoring opens the project or standalone file cleanly and applies the draft inside CodeMirror as an undoable unsaved edit without touching the original file on disk or granting build/TexLab trust. Missing originals can be exported to a new file via `persist_noclobber` (`export_recovery_draft`) or discarded.
+A new tab cannot overwrite an unclaimed backup. Saving, reloading, or closing a tab removes only a backup it created or restored. Returning to the saved text also clears that backup. On startup the host lists up to 128 valid drafts, prunes redundant copies, and checks for external edits or inaccessible originals. It checks the ID against the stored path and rejects redirected original folders during restore.
+
+Restoration starts from an empty workspace. The host prepares a separate session and installs it only when every requested file opens. Restored tabs apply their drafts as undoable edits. No source file is written and no trust is granted. A changed disk version blocks automatic and group saves until the user resolves the conflict in that tab. A failed restore leaves the backups available for individual export to new filenames.
 
 ## Source navigation
 
@@ -160,6 +170,7 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 
 | Command | Contract |
 | --- | --- |
+| `app_version()` | Read the running Tauri package version, including a release build override. |
 | `open_project(current)` | Pick a folder and return `{ id, name, files }`. Each source has a relative display `path` and `mainEligible` flag. Canceling returns `null`. |
 | `open_project_file(projectId, entry)` | Require a valid catalog index. The UI selects an existing tab directly and the host rejects duplicate opens. |
 | `set_main_document(projectId, id)` | Require an open `.tex` or `.ltx` document from this project. Return the confirmed catalog index. |
@@ -169,9 +180,9 @@ The [TypeScript bridge](../apps/desktop/src/lib/desktop.ts) calls [Rust commands
 | `save_document(id, revision, text)` | Require an open document ID and its last acknowledged revision. Rust checks the disk version and returns the saved revision. |
 | `reload_document(id)` | Reopen the current path with a fresh ID after the user confirms discarding edits. |
 | `close_document(id)` | Release one file after handling pending edits and remove its recovery draft. |
-| `save_recovery_draft(id, revision, text)` | Persist an atomic crash-recovery backup for an open dirty document under `app_local_data_dir()/recovery/`. Ignore stale revisions and delete the draft when `text` matches disk. |
+| `save_recovery_draft(id, revision, text)` | Persist an atomic crash-recovery backup for an open dirty document under `app_local_data_dir()/recovery/`. Ignore stale revisions and clear the tab's own draft when the text matches its saved base. |
 | `list_recovery_drafts()` | Return pending recovery summaries with opaque 64-character SHA-256 IDs, project grouping keys, and `diskChanged` / `missing` flags. Prune backups that already match disk. |
-| `restore_recovery(current, ids)` | Reopen the workspace cleanly and return `{ project, documents }` with recovered text applied as unsaved edits without modifying disk files or granting workspace trust. |
+| `restore_recovery(current, ids)` | Require an empty workspace and return `{ project, documents }` with recovered text applied as unsaved edits without modifying disk files or granting workspace trust. |
 | `discard_recovery(ids)` | Delete the named recovery backups without touching any user files on disk. |
 | `export_recovery_draft(id)` | Prompt for a new filename and write the recovered draft via `persist_noclobber`, refusing to overwrite an existing file. Canceling returns false. |
 | `start_build(workspace, main, engine, revisions, trust, progress)` | Check the selected target, typed engine (`pdflatex`, `xelatex`, or `lualatex`), and saved revisions. Accept explicit trust for this session. Detect MiKTeX or TeX Live from the selected engine, send `{ buildId, phase }` while running, then return `{ status, engine, distribution, incremental, passes, durationMs, message, log, pdfId, diagnostics, unresolvedCitation, rejectedIndexEntries }` (`durationMs` in milliseconds). |
